@@ -28,7 +28,7 @@
         allowBackup="false" + dataExtractionRules disables Android's Auto Backup
         (Android 6+) and Device-to-Device transfer / cloud restore (Android 12+).
         Without this, /data/data/com.submarine.app/{files,databases,shared_prefs}
-        (which holds the encrypted vault, the cloud OAuth bearer token, and any
+        (which holds the encrypted vault, the app's settings, and any
         cached SSH state) rides Google's automatic backup to the user's Drive
         and to any device they sign in to. For an SSH client that's a silent
         credential leak — an SSH client vault export is exactly what an

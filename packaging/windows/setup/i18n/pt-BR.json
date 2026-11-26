@@ -50,7 +50,7 @@
   "un.heading": "Desinstalar o Submarine?",
   "un.body": "Isso remove o Submarine deste computador.",
   "un.data": "Excluir também meus perfis e configurações",
-  "un.dataHint": "Exclui os perfis criptografados com seus servidores, senhas e chaves, o login na nuvem e as configurações deste computador. Sua conta na nuvem não é alterada.",
+  "un.dataHint": "Exclui os perfis criptografados com seus servidores, senhas e chaves, o login na nuvem e as configurações deste computador.",
   "un.button": "Desinstalar",
   "un.progress": "Removendo o Submarine",
   "un.done": "O Submarine foi removido",

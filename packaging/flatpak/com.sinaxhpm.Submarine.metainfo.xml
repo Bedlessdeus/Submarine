@@ -21,7 +21,6 @@
       <li>Local, remote and SOCKS tunnels, jump hosts and SSH agent logins</li>
       <li>Built-in RDP and VNC clients, and Telnet</li>
       <li>Docker containers, logs and shells, live server monitoring, and a per-server command library</li>
-      <li>Optional cloud sync, encrypted on your device before it is sent</li>
     </ul>
     <p>
       This version runs in a sandbox, so it can't start programs installed on your system. A

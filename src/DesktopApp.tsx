@@ -48,16 +48,12 @@ import { accentOf } from "./util/serverLook";
 import { folderTree } from "./util/folderTree";
 import { CommandScope, describeScope, parseCommandScope, scopeToJson } from "./util/commandScope";
 import CommandScopePicker from "./components/CommandScopePicker";
-import type { HeldDeletion } from "./components/HeldDeletions";
 import { isFtp, serverProtocol, type ServerProtocol } from "./util/serverProtocol";
 import { startupChoice } from "./util/startupChoice";
-import { ai, errText, AI_OPEN_EVENT, AI_OPEN_SERVER_EVENT, type AiOpenServerDetail } from "./util/aiApi";
-import { clearAiFocus, clearFeeds, requestAiFocus } from "./util/aiEvents";
 import { ErrorBoundary, Guarded } from "./ui/ErrorBoundary";
 import { FormError, unsavedQuestion, useUnsavedGuard } from "./ui/slideOverForm";
 import { normalizeMirror, normalizeTunnel, parseObjectList } from "./util/serverJson";
 import { tk, tn, tx, useT } from "./i18n";
-import { joinSentences } from "./util/sentences";
 
 // The unlocked app is a chunk of its own (workspace.ts); these stand in for its
 // components and render them directly once it is loaded.
@@ -73,8 +69,6 @@ const TelnetSessionView = fromWorkspace("TelnetSessionView");
 const FtpSessionView = fromWorkspace("FtpSessionView");
 const VncSessionView = fromWorkspace("VncSessionView");
 const MonitoringPanel = fromWorkspace("MonitoringPanel");
-const AiPage = fromWorkspace("AiPage");
-const AgentsPanel = fromWorkspace("AgentsPanel");
 
 const appWindow = getCurrentWindow();
 
@@ -141,10 +135,6 @@ function DesktopApp() {
   // until ProfileSelectPage's onUnlocked fires, at which point the app
   // flips straight into the main view — no intermediate state.
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
-  // Per-entity cloud sync of the OPEN profile (the new Last-Write-Wins model).
-  // `cloudSyncing` gates the sidebar button; `lastSyncLabel` feeds its tooltip.
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [lastSyncLabel, setLastSyncLabel] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<string>("nodes");
   const [sessions, setSessions] = useState<Session[]>([]);
   // Tracks the live status of each open session ('connecting' | 'connected'
@@ -572,12 +562,6 @@ function DesktopApp() {
     // On by default: connections use what ~/.ssh/config says about a host.
     // See util/sshConfig.
     useSshConfig: readUseSshConfig(),
-    // Auto-sync defaults ON. Per-device (localStorage), like the other prefs.
-    autoSync: localStorage.getItem('submarine-auto-sync') !== 'off',
-    // Background pull cadence in minutes (min 1). Only gates the periodic
-    // "pull collaborators' changes" timer — your own edits still push ~6s after
-    // you stop typing regardless of this.
-    syncIntervalMin: Math.max(1, parseInt(localStorage.getItem('submarine-sync-interval-min') || '5', 10) || 5),
     // Off by default: the update notice tells about full releases only. See
     // util/updateChannel.
     updateBeta: readUpdateBeta(),
@@ -606,8 +590,6 @@ function DesktopApp() {
     localStorage.setItem(AUTO_RECONNECT_KEY, appSettings.autoReconnect === false ? 'off' : 'on');
     localStorage.setItem(USE_SSH_CONFIG_KEY, appSettings.useSshConfig ? 'on' : 'off');
     invoke("set_use_ssh_config", { enabled: appSettings.useSshConfig }).catch(() => {});
-    localStorage.setItem('submarine-auto-sync', appSettings.autoSync ? 'on' : 'off');
-    localStorage.setItem('submarine-sync-interval-min', String(appSettings.syncIntervalMin));
     localStorage.setItem(UPDATE_BETA_KEY, appSettings.updateBeta ? 'on' : 'off');
     // Tell already-mounted terminals to re-fit with the new font size / face.
     // Without this dispatch the listener in TerminalView is dead code and
@@ -693,24 +675,6 @@ function DesktopApp() {
     setLogs(prev => [...prev.slice(-99), { id, msg, type, time: new Date().toLocaleTimeString() }]);
   }, []);
 
-  // A sync that deleted rows or emptied a saved key or password (done on
-  // another device, or by whoever sent the server's answer) says so, and where
-  // the profile as it was is kept. Renaming that file back isn't enough: the
-  // next sync would do the same again, so the way back is the picker's.
-  const logRemoved = useCallback((report: { removed?: number; emptied?: number; backup?: string | null }) => {
-    const removed = report.removed ?? 0;
-    const emptied = report.emptied ?? 0;
-    if (removed <= 0 && emptied <= 0) return;
-    addLog(
-      [
-        removed > 0 && tn(removed, "Sync removed {count} item from this profile (deleted elsewhere).", "Sync removed {count} items from this profile (deleted elsewhere)."),
-        emptied > 0 && tn(emptied, "Sync emptied a saved key or password in {count} item (done elsewhere).", "Sync emptied a saved key or password in {count} items (done elsewhere)."),
-        report.backup && t("The profile as it was is kept as {backup}. To go back to it, lock the profile and use its ⋯ menu.", { backup: report.backup }),
-      ].reduce<string>((all, s) => (s ? joinSentences(all, s) : all), ""),
-      "info",
-    );
-  }, [addLog]);
-
   // Wrapped in useCallback because these are handed to memoised children
   // (SessionView, MirrorsPanel, etc.). Without stable identity every parent
   // render hands a fresh reference and defeats the child's memo gate.
@@ -778,214 +742,16 @@ function DesktopApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeView]);
 
-  // What a shared profile waits on the user for: a new key, as a fingerprint
-  // (until it's accepted a sync only pulls, see note_share_key), a grant the
-  // sync couldn't open ("locked" while sharing is, "checking" until a sync has
-  // tried it since, "unreadable" if that didn't open it; see note_share_grant),
-  // and deletions someone else's sync would have made here (see HeldDeletions).
-  const [shareKeyChange, setShareKeyChange] = useState<string | null>(null);
-  const [shareGrant, setShareGrant] = useState<"locked" | "checking" | "unreadable" | null>(null);
-  const [heldDeletions, setHeldDeletions] = useState<HeldDeletion[]>([]);
-  const refreshSharedState = useCallback(async () => {
-    try {
-      const s = await invoke<{ current: string | null; pending: string | null; grant_unread: boolean; grant_refused: boolean; identity_unlocked: boolean }>("share_key_state");
-      setShareKeyChange(s.pending);
-      setShareGrant(!s.grant_unread ? null : s.grant_refused ? "unreadable" : s.identity_unlocked ? "checking" : "locked");
-    } catch {
-      setShareKeyChange(null);
-      setShareGrant(null);
-    }
-    try {
-      setHeldDeletions(await invoke<HeldDeletion[]>("held_deletions_list"));
-    } catch {
-      setHeldDeletions([]);
-    }
-  }, []);
-
-  // Per-entity cloud sync of the currently-open profile. Pushes every locally
-  // changed record and merges back the server's view (Last-Write-Wins by HLC),
-  // without the server ever decrypting anything. A guard prevents overlapping
-  // runs; on success we reload all local lists so a pulled change shows at once.
-  const handleCloudSync = useCallback(async () => {
-    setCloudSyncing(true);
-    try {
-      const report = await invoke<{ pushed: number; pulled: number; key_change: boolean; removed?: number; emptied?: number; backup?: string | null }>("sync_now");
-      await refreshAll();
-      refreshSharedState();
-      setLastSyncLabel(t("Last synced {time}", { time: new Date().toLocaleTimeString() }));
-      addLog(t("Cloud sync complete — pushed {pushed}, pulled {pulled}.", { pushed: report.pushed, pulled: report.pulled }), "success");
-      logRemoved(report);
-      if (report.key_change) {
-        addLog(t("This shared profile's key has changed. Your changes aren't uploaded until you deal with the notice in Servers."), "info");
-      }
-    } catch (e) {
-      const msg = String(e);
-      if (/NO_TOKEN|invalid_token|Missing auth|401/i.test(msg)) {
-        addLog(t("Cloud sync: not signed in. Open the Cloud panel from the profile picker and sign in first."), "error");
-      } else if (/NO_PROFILE_OPEN|DB_NOT_OPEN|NO_KEY|NO_HLC/i.test(msg)) {
-        addLog(t("Cloud sync: no profile open — unlock a profile first."), "error");
-      } else {
-        addLog(t("Cloud sync failed: {error}", { error: msg }), "error");
-      }
-    } finally {
-      setCloudSyncing(false);
-    }
-    // refreshAll closes over stable setters; addLog is memoised. Intentionally
-    // excluded to keep this handler identity stable across renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [addLog, logRemoved]);
-
-  // ---- Auto-sync (hybrid: after-edit debounce + window focus + interval) ----
-  //
-  // A quiet counterpart to handleCloudSync: it never toasts. Cloud sync is a
-  // background convenience, so a transient network blip or a not-signed-in state
-  // must not spew errors while the user is doing something else. Overlap is
-  // guarded by a ref (React state is too laggy for timer/event callbacks that
-  // fire between renders). Only the OUTCOME that matters — a pull that changed
-  // local data — refreshes the UI.
-  const autoSyncBusy = useRef(false);
-  const isUnlockedRef = useRef(isUnlocked);
-  useEffect(() => { isUnlockedRef.current = isUnlocked; }, [isUnlocked]);
-  // What a shared profile still waits on from an earlier session shows on unlock.
-  useEffect(() => {
-    if (isUnlocked) refreshSharedState();
-    else { setShareKeyChange(null); setShareGrant(null); setHeldDeletions([]); }
-  }, [isUnlocked, refreshSharedState]);
-  // The user compared the new key's fingerprint with the owner's: use it, and
-  // sync, which uploads again. `fingerprint` is the one they saw: the backend
-  // refuses if another key has come in since.
-  const acceptShareKey = useCallback(async (fingerprint: string) => {
-    try {
-      await invoke("accept_share_key", { fingerprint });
-      addLog(t("This shared profile now uses its new key."), "success");
-    } catch (e) {
-      addLog(t("Couldn't switch to the new key: {error}", { error: String(e) }), "error");
-    }
-    await handleCloudSync();
-  }, [addLog, handleCloudSync]);
-  // Mirror cloudSyncing into a ref so quietSync can see a manual sync in flight
-  // WITHOUT depending on the state — otherwise every sync would toggle
-  // cloudSyncing, change quietSync's identity, and tear down + restart the
-  // interval effect, resetting the periodic timer so it might never fire.
-  const cloudSyncingRef = useRef(cloudSyncing);
-  useEffect(() => { cloudSyncingRef.current = cloudSyncing; }, [cloudSyncing]);
-
-  // When the last background sync actually ran. The focus trigger reads this so
-  // it can't out-pace the cadence the user configured — see the interval effect.
-  const lastSyncAt = useRef(0);
-  // refreshAll is redefined every render, so quietSync (which is deliberately
-  // identity-stable) would otherwise capture the very first one forever and
-  // repopulate the lists through stale handlers after a pull.
-  const refreshAllRef = useRef(refreshAll);
-  refreshAllRef.current = refreshAll;
-
-  const quietSync = useCallback(async () => {
-    if (autoSyncBusy.current || cloudSyncingRef.current) return;
-    if (!isUnlockedRef.current) return;
-    autoSyncBusy.current = true;
-    setCloudSyncing(true);
-    try {
-      const report = await invoke<{ pushed: number; pulled: number; key_change: boolean; removed?: number; emptied?: number; backup?: string | null }>("sync_now");
-      if (report.pulled > 0) await refreshAllRef.current();
-      refreshSharedState();
-      setLastSyncLabel(t("Last synced {time}", { time: new Date().toLocaleTimeString() }));
-      logRemoved(report);
-    } catch {
-      // Silent by design — not signed in, offline, or a viewer with nothing to
-      // push. The manual Sync-now button is where errors surface loudly.
-    } finally {
-      // Stamped even on failure: a server that's down shouldn't turn every
-      // window focus into a fresh retry storm.
-      lastSyncAt.current = Date.now();
-      autoSyncBusy.current = false;
-      setCloudSyncing(false);
-    }
-    // All refs/setters are stable — quietSync keeps a fixed identity so the
-    // interval effect isn't rebuilt on every sync.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // The user's call on deletions held in a shared profile (HeldDeletions):
-  // kept rows go out with the sync that follows, which brings them back for
-  // everyone (a viewer's stay on this device).
-  const resolveHeldDeletions = useCallback(async (deleteThem: boolean) => {
-    try {
-      const n = await invoke<number>("resolve_held_deletions", { deleteThem });
-      addLog(deleteThem ? tn(n, "Done here too: {count} item.", "Done here too: {count} items.") : tn(n, "Kept {count} item.", "Kept {count} items."), "success");
-    } catch (e) {
-      addLog(`HELD_DELETIONS: ${e}`, "error");
-    }
-    await refreshAllRef.current();
-    await refreshSharedState();
-    if (!deleteThem) await handleCloudSync();
-  }, [addLog, handleCloudSync, refreshSharedState]);
-
-  // After-edit push, debounced so a burst of edits collapses into one sync a few
-  // seconds after the user stops. Mutation handlers call this.
-  const bumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bumpSync = useCallback(() => {
-    if (!appSettings.autoSync) return;
-    if (bumpTimer.current) clearTimeout(bumpTimer.current);
-    bumpTimer.current = setTimeout(() => { quietSync(); }, 6000);
-  }, [appSettings.autoSync, quietSync]);
-
   // A password typed into a connect prompt with "Save password" ticked was
-  // saved once its login worked: the servers changed, and the change syncs.
+  // saved once its login worked: the servers changed.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let gone = false;
     listen("server-password-saved", () => {
       refreshServers();
-      bumpSync();
     }).then((fn) => { if (gone) fn(); else unlisten = fn; });
     return () => { gone = true; if (unlisten) unlisten(); };
-  }, [refreshServers, bumpSync]);
-
-  // Turning auto-sync off has to cancel a push that's already armed. The check
-  // above only runs when the timer is SCHEDULED, so editing something and then
-  // switching auto-sync off within the six-second window still fired the sync —
-  // which is precisely the moment someone reaching for that switch (metered
-  // connection, about to go offline) most wants it not to.
-  useEffect(() => {
-    if (appSettings.autoSync) return;
-    if (bumpTimer.current) {
-      clearTimeout(bumpTimer.current);
-      bumpTimer.current = null;
-    }
-  }, [appSettings.autoSync]);
-
-  // Interval (pulls collaborators' changes on shared profiles) + on-focus fresh
-  // pull. Both are no-ops until a profile is unlocked and auto-sync is enabled.
-  useEffect(() => {
-    if (!isUnlocked || !appSettings.autoSync) return;
-    const INTERVAL_MS = Math.max(1, appSettings.syncIntervalMin || 5) * 60 * 1000;
-    // Pull once shortly after unlock so the app opens on fresh data (a delay so
-    // the unlock's own refresh + autostart settle first).
-    const initial = setTimeout(() => { quietSync(); }, 4000);
-    const id = setInterval(() => { quietSync(); }, INTERVAL_MS);
-    let focusTimer: ReturnType<typeof setTimeout> | null = null;
-    // Coming back to the window is a good moment to be fresh, but it used to be
-    // an UNCONDITIONAL sync — and on a desktop app you alt-tab back constantly,
-    // so this fired far more often than the interval ever did. The cadence the
-    // user picked was effectively decoration: set it to 30 minutes and you'd
-    // still sync every time you switched windows. Now focus only pulls when the
-    // interval is already due, so the setting means what it says.
-    const onFocus = () => {
-      if (document.visibilityState === "hidden") return;
-      if (Date.now() - lastSyncAt.current < INTERVAL_MS) return;
-      if (focusTimer) clearTimeout(focusTimer);
-      focusTimer = setTimeout(() => { quietSync(); }, 1500);
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    return () => {
-      clearTimeout(initial);
-      clearInterval(id);
-      if (focusTimer) clearTimeout(focusTimer);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-    };
-  }, [isUnlocked, appSettings.autoSync, appSettings.syncIntervalMin, quietSync]);
+  }, [refreshServers]);
 
   // What this device keeps for a server and the sync doesn't: it goes with the server.
   const forgetServer = (s: { id: number; uuid?: string | null }) => {
@@ -1004,7 +770,6 @@ function DesktopApp() {
       await invoke("delete_server", { id });
       forgetServer(server || { id });
       refreshServers();
-      bumpSync();
       addLog(t("Server removed."), "info");
     } catch (e) { addLog(`DELETE_EXCEPTION: ${e}`, "error"); }
   };
@@ -1019,7 +784,6 @@ function DesktopApp() {
       await invoke("delete_folder", { id });
       gone.forEach(forgetServer);
       await Promise.all([refreshFolders(), refreshServers()]);
-      bumpSync();
       addLog(t("Folder removed."), "info");
     } catch (e) { addLog(`DELETE_EXCEPTION: ${e}`, "error"); }
   };
@@ -1028,7 +792,6 @@ function DesktopApp() {
     try {
       await invoke("add_folder", { name, parentId });
       await refreshFolders();
-      bumpSync();
       addLog(t('Folder "{name}" created.', { name }), "success");
     } catch (e) {
       addLog(`FOLDER_ERROR: ${e}`, "error");
@@ -1042,7 +805,6 @@ function DesktopApp() {
     try {
       await invoke("move_server_to_folder", { id, folderId });
       await refreshServers();
-      bumpSync();
       const folder = folders.find((f: any) => f.id === folderId)?.name ?? t("folder");
       addLog(folderId === null ? t("Server moved to the top level.") : t('Server moved to "{folder}".', { folder }), "info");
     } catch (e) {
@@ -1054,7 +816,6 @@ function DesktopApp() {
     try {
       await invoke("move_folder", { id, parentId });
       await refreshFolders();
-      bumpSync();
       const folder = folders.find((f: any) => f.id === parentId)?.name ?? t("folder");
       addLog(parentId === null ? t("Folder moved to the top level.") : t('Folder moved to "{folder}".', { folder }), "info");
     } catch (e) {
@@ -1067,7 +828,6 @@ function DesktopApp() {
     try {
       await invoke("rename_folder", { id, name });
       await refreshFolders();
-      bumpSync();
       addLog(t('Folder renamed to "{name}".', { name }), "info");
     } catch (e) {
       addLog(`RENAME_EXCEPTION: ${e}`, "error");
@@ -1084,12 +844,6 @@ function DesktopApp() {
     setIsUnlocked(true);
     addLog(t('Profile "{name}" unlocked.', { name }), "success");
     refreshAll();
-    // Attribute future edits to the signed-in cloud account so shared/multi-
-    // device profiles show "last edited by <email>". Best-effort; unattributed
-    // when not signed in.
-    invoke<{ signed_in: boolean; email: string | null }>("cloud_status")
-      .then((s) => invoke("set_editor_label", { label: s.signed_in && s.email ? s.email : "" }))
-      .catch(() => {});
     // Startup sweep: load servers directly (refreshAll is also doing this
     // in parallel, but its state update is async and we can't read `servers`
     // back here without a stale-closure race), pick the ones set to open at
@@ -1154,32 +908,6 @@ function DesktopApp() {
   }, []);
   const workspaceIn = workspaceReady || workspaceNow() !== null;
 
-  // A shared profile's grant changed while sharing was locked, so the sync
-  // can't tell whether its key did: unlock sharing, and sync, which opens the
-  // grant. A key that did change then waits for the user's OK as usual. The
-  // same passphrase as ever, so no rule for it here but that it's there.
-  const unlockSharing = async () => {
-    const pass = await textPrompt({
-      title: t("Unlock sharing"),
-      message: t("This shared profile's key may have changed. Enter your sharing passphrase to check. Until then this device can't read what's new, and your changes aren't uploaded. The passphrase never leaves this device."),
-      placeholder: t("Sharing passphrase"),
-      password: true,
-      okLabel: t("Unlock"),
-      validate: (v) => (v.length < 1 ? t("Enter your sharing passphrase") : null),
-    });
-    if (!pass) return;
-    try {
-      await invoke("setup_identity", { encPassphrase: pass });
-      addLog(t("Sharing unlocked."), "success");
-    } catch (e) {
-      addLog(t("Couldn't unlock sharing: {error}", { error: String(e).replace(/^\[[A-Z_]+\]\s*/, "") }), "error");
-      return;
-    }
-    await handleCloudSync();
-    // Also when that sync failed: sharing is unlocked either way.
-    await refreshSharedState();
-  };
-
   // Window-close guard. Keep `sessions` mirrored into a ref so the close
   // handler (which is registered ONCE inside useEffect, capturing snapshot
   // state) always sees the latest array — without this we'd race against
@@ -1216,14 +944,12 @@ function DesktopApp() {
   }, [confirm]);
   // Commands typed since the last save are only in memory. The backend saves
   // them on exit; a phone's app has no exit to speak of, swiped away in the
-  // background it just ends, so they are saved as it goes there. The
-  // assistant's data too.
+  // background it just ends, so they are saved as it goes there.
   useEffect(() => {
     if (!IS_MOBILE) return;
     const off = listen<boolean>("app-shown", (e) => {
       if (!e.payload) {
         invoke("persist_vault").catch(() => {});
-        ai.persist().catch(() => {});
       }
     });
     return () => { off.then((f) => f()); };
@@ -1278,20 +1004,6 @@ function DesktopApp() {
       });
       if (!lockAnyway) return;
     }
-    // The assistant's data is a file of its own, saved here the same way: the
-    // save the backend makes as the profile closes can't ask anything.
-    try { await ai.persist(); }
-    catch (e) {
-      const lockAnyway = await confirm({
-        title: "Lock without saving?",
-        message: `The AI assistant's chats and settings couldn't be saved: ${errText(e)}\n\nIf you lock now, what changed in them since the last good save is lost.`,
-        okLabel: "Lock anyway",
-        cancelLabel: "Stay",
-        destructive: true,
-        safeDefault: true,
-      });
-      if (!lockAnyway) return;
-    }
     // Best-effort: tell the backend to clean up each session. We don't
     // bail if one fails — `close_profile` will drop the DB anyway, and
     // the OS will eventually reap the sockets. All at once and with a
@@ -1308,14 +1020,6 @@ function DesktopApp() {
     try { await invoke("close_profile"); }
     catch (e) { addLog(`LOGOUT_EXCEPTION: ${e}`, "error"); }
 
-    // A request to show a session's AI tab, the sessions' AI feeds and the
-    // links checked in replies mean nothing in the next profile, whose
-    // servers are numbered from 1 too. They go here, once the runs have
-    // stopped, and in the same step as the AI views below: until then a reply
-    // still streaming checks its links again.
-    clearAiFocus();
-    clearFeeds();
-    workspaceNow()?.clearUrlCache();
     // Reset all client state so the picker starts fresh — no stale
     // servers/credentials/sessions leaking across profile contexts.
     setIsUnlocked(false);
@@ -1335,7 +1039,6 @@ function DesktopApp() {
     setSessionTerminals({});
     setSessionActiveTerm({});
     setPromptSessions(new Set());
-    setLastSyncLabel(null);
     setActiveFolderId(null);
     // And no revealed secret stays behind in a form.
     setNewNode(defaultNode);
@@ -1373,54 +1076,6 @@ function DesktopApp() {
     return true;
   };
 
-  // The AI page's ways out: "All chats" shows it, and "Open the server" opens
-  // a server chat's session, then its AI tab on that chat.
-  const openServerRef = useRef(openServer);
-  openServerRef.current = openServer;
-  const serversRef = useRef(servers);
-  serversRef.current = servers;
-  useEffect(() => {
-    const showAi = () => setActiveView("ai");
-    const openForAi = (e: Event) => {
-      const { serverUuid, chatId } = (e as CustomEvent<AiOpenServerDetail>).detail ?? {};
-      const server = serversRef.current.find((s) => s.uuid === serverUuid);
-      if (!server) return;
-      void openServerRef.current(server).then((opened) => {
-        // Only an SSH session has an AI tab to show.
-        const ssh = !["rdp", "telnet", "vnc"].includes(server.protocol);
-        if (opened && ssh) requestAiFocus(`session-${server.id}`, chatId ?? null);
-      });
-    };
-    window.addEventListener(AI_OPEN_EVENT, showAi);
-    window.addEventListener(AI_OPEN_SERVER_EVENT, openForAi);
-    return () => {
-      window.removeEventListener(AI_OPEN_EVENT, showAi);
-      window.removeEventListener(AI_OPEN_SERVER_EVENT, openForAi);
-    };
-  }, []);
-
-  // The connected SSH or FTP session of each saved server: a server's chat on the AI
-  // page acts through it, as in the session's AI tab.
-  const aiSessions = useMemo(() => {
-    const m: Record<string, string> = {};
-    for (const s of sessions) {
-      if (s.serverUuid && ((s.protocol ?? "ssh") === "ssh" || isFtp(s.protocol)) && sessionStatuses[s.id] === "connected") m[s.serverUuid] = s.id;
-    }
-    return m;
-  }, [sessions, sessionStatuses]);
-  const aiServerNames = useMemo(() => Object.fromEntries(servers.filter((s) => s.uuid).map((s) => [s.uuid, s.name])), [servers]);
-
-  // The agent gateway, for the rail: how much waits on the Agents page, and
-  // whether it is on at all (the page reports both).
-  const [agentsState, setAgentsState] = useState({ waiting: 0, enabled: false });
-  const onAgentsState = useCallback((waiting: number, enabled: boolean) => {
-    setAgentsState((a) => (a.waiting === waiting && a.enabled === enabled ? a : { waiting, enabled }));
-  }, []);
-  const openServerForAgent = useCallback((uuid: string) => {
-    const server = serversRef.current.find((s) => s.uuid === uuid);
-    if (server) void openServerRef.current(server);
-  }, []);
-
   // Spawn a session from inline Quick Connect auth AND leave behind a reusable
   // node in the root directory so the target can be reconnected later without
   // re-typing credentials. The connection itself still rides `quickAuth`
@@ -1439,7 +1094,6 @@ function DesktopApp() {
         .then(async (id) => {
           const list = await invoke<any[]>("get_servers");
           refreshServers();
-          bumpSync();
           const server = list.find((s) => s.id === id);
           if (server) await openServer(server);
         })
@@ -1463,7 +1117,7 @@ function DesktopApp() {
     // Persist a root-level profile for reuse. Best-effort: a failure here must
     // never block the live connection the user just asked for.
     invoke("save_quick_connect_node", { auth })
-      .then(() => { refreshServers(); bumpSync(); addLog(t("Saved node → {name}", { name: displayName }), "success"); })
+      .then(() => { refreshServers(); addLog(t("Saved node → {name}", { name: displayName }), "success"); })
       .catch((e) => addLog(`QUICK_NODE_SAVE_FAILED: ${e}`, "error"));
   };
 
@@ -1547,9 +1201,8 @@ function DesktopApp() {
     }
     try {
       // Tauri's #[tauri::command] macro exposes Rust snake_case params as
-      // camelCase arg keys, so the key here is `isSecret`, not `is_secret`
-      // (same as the existing `deleteThem` in resolve_held_deletions). The
-      // value stays the snake_case `is_secret` field, which is what
+      // camelCase arg keys, so the key here is `isSecret`, not `is_secret`.
+      // The value stays the snake_case `is_secret` field, which is what
       // get_commands returns. Do not "fix" the key back to snake_case —
       // that breaks the save with "missing required key isSecret".
       if (editCommandData.id) {
@@ -1571,7 +1224,6 @@ function DesktopApp() {
       }
       closeCommandPanel();
       refreshCommands();
-      bumpSync();
       addLog(t("Command saved."), "success");
     } catch (e) {
       setFormError(t("Failed to save command: {error}", { error: String(e) }));
@@ -1599,7 +1251,6 @@ function DesktopApp() {
       await action;
       closeNotePanel();
       refreshNotes();
-      bumpSync();
       addLog(t("Note saved."), "success");
     } catch (e) {
       setFormError(t("Failed to save note: {error}", { error: String(e) }));
@@ -1641,7 +1292,6 @@ function DesktopApp() {
       await action;
       closeCredPanel();
       refreshCredentials();
-      bumpSync();
       addLog(t("Credential saved."), "success");
     } catch (e) {
       setFormError(t("Failed to save credential: {error}", { error: String(e) }));
@@ -1678,7 +1328,6 @@ function DesktopApp() {
       await action;
       closeKeyPanel();
       refreshSshKeys();
-      bumpSync();
       addLog(t("SSH Key saved."), "success");
     } catch (e) {
       setFormError(t("Failed to save SSH Key: {error}", { error: String(e) }));
@@ -2671,7 +2320,7 @@ function DesktopApp() {
         // (terminal gains the ~50px the vertical rail used to eat).
         <Suspense fallback={null}>
         <div inert={overlayOpen ? "" : undefined} className={`flex-1 flex ${isMobile ? 'flex-col-reverse' : ''} overflow-hidden pt-10`}>
-          <Sidebar activeTab={activeView.startsWith('session-') ? 'nodes' : activeView} setActiveTab={setActiveView} isMobile={isMobile} onLogout={handleLogout} profileName={activeProfile} syncing={cloudSyncing} agentsOn={agentsState.enabled} agentsWaiting={agentsState.waiting} />
+          <Sidebar activeTab={activeView.startsWith('session-') ? 'nodes' : activeView} setActiveTab={setActiveView} isMobile={isMobile} onLogout={handleLogout} profileName={activeProfile} />
 
           <main className="flex-1 flex flex-col min-w-0 min-h-0 bg-transparent relative">
             {activeView === "nodes" && (
@@ -2698,12 +2347,6 @@ function DesktopApp() {
                 }}
                 onQuickConnect={() => setIsQuickConnectOpen(true)}
                 onAllowHeld={allowHeld}
-                keyChange={shareKeyChange}
-                onAcceptKey={acceptShareKey}
-                shareGrant={shareGrant}
-                onUnlockSharing={unlockSharing}
-                heldDeletions={heldDeletions}
-                onResolveDeletions={resolveHeldDeletions}
                 onRemoveServer={removeServer}
                 onRemoveFolder={removeFolder}
                 onRenameFolder={renameFolder}
@@ -2711,13 +2354,13 @@ function DesktopApp() {
                 onMoveServer={moveServerToFolder}
                 onMoveFolder={moveFolder}
                 onCloneServer={async (id: number) => {
-                  try { await invoke("clone_server", { id }); refreshServers(); bumpSync(); addLog(t("Node cloned."), "success"); }
+                  try { await invoke("clone_server", { id }); refreshServers(); addLog(t("Node cloned."), "success"); }
                   catch (e) { addLog(`CLONE_ERROR: ${e}`, "error"); }
                 }}
                 onReorderServers={async (ids: number[]) => {
                   // Rethrow on failure so NodeGrid drops its optimistic order
                   // override and reverts to the real (unchanged) arrangement.
-                  try { await invoke("reorder_servers", { ids }); await refreshServers(); bumpSync(); }
+                  try { await invoke("reorder_servers", { ids }); await refreshServers(); }
                   catch (e) { addLog(`REORDER_ERROR: ${e}`, "error"); throw e; }
                 }}
                 isMobile={isMobile}
@@ -2727,15 +2370,7 @@ function DesktopApp() {
 
             {activeView === "profile" && (
               <ErrorBoundary label={t("Profile")}>
-                <ProfilePanel
-                  onSync={handleCloudSync}
-                  syncing={cloudSyncing}
-                  lastSyncLabel={lastSyncLabel}
-                  autoSync={appSettings.autoSync}
-                  syncIntervalMin={appSettings.syncIntervalMin}
-                  onSetInterval={(m: number) => setAppSettings((s: any) => ({ ...s, syncIntervalMin: m }))}
-                  onToggleAutoSync={() => setAppSettings((s: any) => ({ ...s, autoSync: !s.autoSync }))}
-                />
+                <ProfilePanel profile={activeProfile} />
               </ErrorBoundary>
             )}
 
@@ -2747,8 +2382,6 @@ function DesktopApp() {
                   servers={servers}
                   isMobile={isMobile}
                   onOpenLogs={() => setActiveView("logs")}
-                  onOpenAiChats={() => setActiveView("ai")}
-                  onOpenAgents={() => setActiveView("agents")}
                 />
               </ErrorBoundary>
             )}
@@ -2825,7 +2458,7 @@ function DesktopApp() {
                                 <button aria-label={t("Delete {name}", { name: c.name })} onClick={async () => {
                                   const ok = await confirm({ title: t("Delete saved password?"), message: t("“{name}” will be removed. Servers using this login will lose it.", { name: c.name }), destructive: true });
                                   if (!ok) return;
-                                  invoke("delete_credential", { id: c.id }).then(() => { refreshCredentials(); bumpSync(); }).catch((e) => addLog(`CRED_DELETE_ERROR: ${e}`, "error"));
+                                  invoke("delete_credential", { id: c.id }).then(() => { refreshCredentials(); }).catch((e) => addLog(`CRED_DELETE_ERROR: ${e}`, "error"));
                                 }} className="text-zinc-500 hover:text-red-500"><Trash2 size={14} /></button>
                               </div>
                             </div>
@@ -2874,7 +2507,7 @@ function DesktopApp() {
                                 <button aria-label={t("Delete {name}", { name: k.name })} onClick={async () => {
                                   const ok = await confirm({ title: t("Delete SSH key?"), message: t("“{name}” will be removed. This key cannot be recovered.", { name: k.name }), destructive: true });
                                   if (!ok) return;
-                                  invoke("delete_ssh_key", { id: k.id }).then(() => { refreshSshKeys(); bumpSync(); }).catch((e) => addLog(`KEY_DELETE_ERROR: ${e}`, "error"));
+                                  invoke("delete_ssh_key", { id: k.id }).then(() => { refreshSshKeys(); }).catch((e) => addLog(`KEY_DELETE_ERROR: ${e}`, "error"));
                                 }} className="text-zinc-500 hover:text-red-500"><Trash2 size={14} /></button>
                               </div>
                             </div>
@@ -3472,7 +3105,7 @@ function DesktopApp() {
                                 <button aria-label={t("Delete {name}", { name: cmd.title })} onClick={async () => {
                                   const ok = await confirm({ title: t("Delete command?"), message: t("“{name}” will be removed.", { name: cmd.title }), destructive: true });
                                   if (!ok) return;
-                                  invoke("delete_command", { id: cmd.id }).then(() => { refreshCommands(); bumpSync(); }).catch((e) => addLog(`COMMAND_DELETE_ERROR: ${e}`, "error"));
+                                  invoke("delete_command", { id: cmd.id }).then(() => { refreshCommands(); }).catch((e) => addLog(`COMMAND_DELETE_ERROR: ${e}`, "error"));
                                 }} className="text-zinc-500 hover:text-red-500 transition-colors"><Trash2 size={14} /></button>
                               </div>
                             </div>
@@ -3514,7 +3147,7 @@ function DesktopApp() {
                                 <button aria-label={t("Delete {name}", { name: n.title || t("Untitled") })} onClick={async () => {
                                   const ok = await confirm({ title: t("Delete note?"), message: t("“{name}” will be removed.", { name: n.title || t("Untitled") }), destructive: true });
                                   if (!ok) return;
-                                  invoke("delete_note", { id: n.id }).then(() => { refreshNotes(); bumpSync(); }).catch((e) => addLog(`NOTE_DELETE_ERROR: ${e}`, "error"));
+                                  invoke("delete_note", { id: n.id }).then(() => { refreshNotes(); }).catch((e) => addLog(`NOTE_DELETE_ERROR: ${e}`, "error"));
                                 }} className="text-zinc-500 hover:text-red-500 transition-colors"><Trash2 size={14} /></button>
                               </div>
                             </div>
@@ -3542,32 +3175,6 @@ function DesktopApp() {
                 <MonitoringPanel servers={servers} refreshServers={refreshServers} addLog={addLog} active={activeView === "monitor"} />
               </ErrorBoundary>
             </div>
-
-            {/* The AI page stays mounted too: a reply that is still coming in
-                keeps its Channel and its place while another view is open. */}
-            <div className={`flex-1 flex flex-col overflow-hidden ${activeView === "ai" ? "" : "hidden"}`}>
-              <ErrorBoundary label="AI">
-                <AiPage active={activeView === "ai"} openSessions={aiSessions} serverNames={aiServerNames} />
-              </ErrorBoundary>
-            </div>
-
-            {/* The Agents page (desktop) stays mounted as well: it hears a new
-                request while another view is open, and the rail counts it. */}
-            {!IS_MOBILE && (
-              <div className={`flex-1 flex flex-col overflow-hidden ${activeView === "agents" ? "" : "hidden"}`}>
-                <ErrorBoundary label="Agents">
-                  <AgentsPanel
-                    active={activeView === "agents"}
-                    servers={servers}
-                    openSessions={aiSessions}
-                    serverNames={aiServerNames}
-                    onOpenServer={openServerForAgent}
-                    onOpenSettings={() => setActiveView("settings")}
-                    onState={onAgentsState}
-                  />
-                </ErrorBoundary>
-              </div>
-            )}
 
             {/* Compare workspace — pick any subset of open sessions and
                 tile their currently-visible terminals in one canvas.
@@ -3829,7 +3436,6 @@ function DesktopApp() {
             setIsPanelOpen(false);
             setFormError("");
             refreshServers();
-            bumpSync();
             // A tab open on this server shows its new name (Edit server is in
             // the tab's own menu). A tab given a name of its own keeps it.
             if (newNode.id) {

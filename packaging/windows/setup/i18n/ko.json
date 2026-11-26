@@ -50,7 +50,7 @@
   "un.heading": "Submarine을 제거할까요?",
   "un.body": "이 컴퓨터에서 Submarine을 제거합니다.",
   "un.data": "내 프로필과 설정도 삭제",
-  "un.dataHint": "암호화된 프로필(서버, 비밀번호, 키 포함), 클라우드 로그인, 이 컴퓨터의 설정을 삭제합니다. 클라우드 계정은 변경되지 않습니다.",
+  "un.dataHint": "암호화된 프로필(서버, 비밀번호, 키 포함), 클라우드 로그인, 이 컴퓨터의 설정을 삭제합니다.",
   "un.button": "제거",
   "un.progress": "Submarine 제거 중",
   "un.done": "Submarine이 제거되었습니다",

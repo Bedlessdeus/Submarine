@@ -50,7 +50,7 @@
   "un.heading": "Disinstallare Submarine?",
   "un.body": "Submarine verrà rimosso da questo computer.",
   "un.data": "Elimina anche i miei profili e le impostazioni",
-  "un.dataHint": "Elimina i profili crittografati con i relativi server, password e chiavi, l’accesso al cloud e le impostazioni di questo computer. Il tuo account cloud non viene toccato.",
+  "un.dataHint": "Elimina i profili crittografati con i relativi server, password e chiavi, l’accesso al cloud e le impostazioni di questo computer.",
   "un.button": "Disinstalla",
   "un.progress": "Rimozione di Submarine",
   "un.done": "Submarine è stato rimosso",

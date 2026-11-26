@@ -27,10 +27,8 @@
 //! Lines that still go to the login shell as they are, on purpose, each one
 //! fixed and the same in sh, csh, tcsh and fish: shell_sftp's RUNNER; the
 //! terminal's "use my default shell" line and the line that opens a shell in
-//! a container (their stdin is the terminal, so nothing can come before it);
-//! the assistant's runner (`ai::exec::RUNNER`, which reads the command
-//! itself), and the assistant's command as it is where the server has no
-//! POSIX sh. `scripts_reach_a_server_only_through_here` keeps that list.
+//! a container (their stdin is the terminal, so nothing can come before it).
+//! `scripts_reach_a_server_only_through_here` keeps that list.
 
 use russh::client::Msg;
 use russh::Channel;
@@ -262,9 +260,6 @@ mod tests {
             ("lib.rs", "Some(shell) => channel.exec(true, login_shell_command(&shell).as_bytes()).await,", 1),
             ("lib.rs", "None => channel.request_shell(true).await,", 1),
             ("docker.rs", ".exec(true, terminal_cmd.as_bytes())", 1),
-            // The assistant's runner, and its command where there is no POSIX sh.
-            ("ai/exec.rs", "channel.exec(true, runner_line(login_shell, &mark)).await?;", 1),
-            ("ai/exec.rs", "channel.exec(true, command.as_bytes().to_vec()).await?;", 1),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();

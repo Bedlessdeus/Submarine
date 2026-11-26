@@ -1,6 +1,6 @@
-// What of a command or a file the eye can't see. The AI's tool cards
-// show these characters as escapes such as ⟨U+202E⟩, so the text a user
-// approves is the text that runs, and a paste leaves them out (stripHidden).
+// What of a command or a file the eye can't see. These characters can be
+// shown as escapes such as ⟨U+202E⟩, so the text a user approves is the text
+// that runs, and a paste leaves them out (stripHidden).
 //
 // Hidden:
 //  - control characters: C0 but tab and line feed (so CR and ESC are hidden),

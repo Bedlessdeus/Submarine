@@ -1,5 +1,5 @@
 // The parts of the app that are only on screen once a profile is unlocked:
-// the server list, sessions, settings, monitoring, the assistant. They are
+// the server list, sessions, settings, monitoring. They are
 // loaded as a chunk of their own (workspaceLoader.ts), so the profile picker
 // starts without parsing them; DesktopApp fetches the chunk while the picker
 // waits for the password.
@@ -15,6 +15,3 @@ export { default as TelnetSessionView } from "./components/TelnetSessionView";
 export { default as FtpSessionView } from "./components/FtpSessionView";
 export { default as VncSessionView } from "./components/VncSessionView";
 export { default as MonitoringPanel } from "./components/MonitoringPanel";
-export { AiPage } from "./components/ai/AiPage";
-export { AgentsPanel } from "./components/agents/AgentsPanel";
-export { clearUrlCache } from "./components/ai/markdownParse";

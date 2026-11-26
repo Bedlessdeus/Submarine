@@ -139,7 +139,7 @@ pub async fn check_for_updates(include_beta: Option<bool>) -> Result<UpdateInfo,
 
     // An empty repo returns `[]` (200), not 404 — handled naturally below.
     // The list of releases is a few hundred KB at most; read no more than 8 MB.
-    let bytes = crate::cloud::read_capped(resp, 8 * 1024 * 1024).await.map_err(|e| format!("[UPDATE] {}", e))?;
+    let bytes = read_capped(resp, 8 * 1024 * 1024).await.map_err(|e| format!("[UPDATE] {}", e))?;
     let releases: Vec<GhRelease> = serde_json::from_slice(&bytes).map_err(|e| format!("[UPDATE] BAD_JSON: {}", e))?;
 
     // Highest published semver wins, pre-releases only with include_beta.
@@ -172,6 +172,24 @@ pub async fn check_for_updates(include_beta: Option<bool>) -> Result<UpdateInfo,
             })
         }
     }
+}
+
+/// An answer's body, refused once it is past `max` bytes. reqwest inflates gzip
+/// on its own, so a few KB on the wire can be gigabytes in memory: the count is
+/// of the bytes `chunk()` gives, which are the inflated ones.
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+    let too_large = || format!("RESPONSE_TOO_LARGE: the server's answer is bigger than {} KB, so it was dropped.", max / 1024);
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_large());
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("NETWORK: {}", e))? {
+        if out.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 /// True when version `a` is newer than `b`, by semver's order: the numbers

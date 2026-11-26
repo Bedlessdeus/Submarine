@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Apple's privacy manifest for the iOS app and the Mac App Store build. It
-     matches PRIVACY.md and the App Store privacy answers: the sync account's
-     data, used only to run the app, never to track. The API reasons cover
+     should match PRIVACY.md and the App Store privacy answers: no account,
+     nothing used to track (the collected-data types below came from the
+     upstream sync account, which this build doesn't have). The API reasons cover
      what the Rust standard library, the app's crates and SQLite call: file
      times (the file panes and the folder mirror), the file system's details
      (SQLite, which holds each profile's vault, reads them with statfs and

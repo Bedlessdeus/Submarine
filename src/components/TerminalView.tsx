@@ -14,7 +14,6 @@ import HistorySearchOverlay from './HistorySearchOverlay';
 import { DEFAULT_FONT_STACK, fontFamilyCss, keepInPinchRange, pinchFontSize, readFontFamily, readFontSize, requestFontSize } from '../util/terminalFont';
 import { readScrollback } from '../util/terminalScrollback';
 import { TERMINAL_CLEAR, TERMINAL_PASTE, clearTerminal, withoutPasteControls, type TerminalPaste } from '../util/pasteText';
-import { TERMINAL_READ, TERMINAL_READ_REPLY, type TerminalRead, type TerminalReadReply } from '../util/terminalRead';
 import { READABLE_CONTRAST, readBoldBright, readMinContrast, readScheme } from '../util/terminalTheme';
 import { readUseLocalShell } from '../util/terminalShell';
 import { sessionLogRequest } from '../util/sessionLog';
@@ -2341,7 +2340,7 @@ const TerminalView = ({
     // Before xterm's own wheel handler, which would scroll.
     terminalRef.current.addEventListener('wheel', onZoomWheel, { capture: true, passive: false });
     // A paste from outside the terminal (see TERMINAL_PASTE). Text only to be
-    // pasted (the Library's Paste, the AI's Insert) was asked about as a
+    // pasted (the Library's Paste) was asked about as a
     // paste; where each of its lines would run as it lands, that is asked
     // too, before anything goes in.
     const pasteRequested = async (text: string, enter: boolean) => {
@@ -2366,36 +2365,6 @@ const TerminalView = ({
       if ((e as CustomEvent<string>).detail === terminalId) clearLocalTerminalRef.current();
     };
     window.addEventListener(TERMINAL_CLEAR, onClearRequest);
-    // The last `count` lines of the buffer, scrollback included, a wrapped
-    // line rebuilt into one as buildSelectedText does. The blank lines at the
-    // end (the rows under the prompt) are left out.
-    const readTail = (count: number): string => {
-      const buf = term.buffer.active;
-      const lines: string[] = [];
-      let text = '';
-      for (let y = buf.length - 1; y >= 0 && lines.length < count; y--) {
-        const line = buf.getLine(y);
-        if (!line) continue;
-        text = line.translateToString(true) + text;
-        // A wrapped row goes on from the one above it.
-        if (line.isWrapped && y > 0) continue;
-        if (lines.length > 0 || text.trim()) lines.push(text);
-        text = '';
-      }
-      return lines.reverse().join('\n');
-    };
-    // A read from outside the terminal (see TERMINAL_READ). The view that owns
-    // the PTY answers, as for a paste: a Wall tile holds only what came since
-    // it opened.
-    const onReadRequest = (e: Event) => {
-      const { requestId, terminalId: target, what, lines } = (e as CustomEvent<TerminalRead>).detail;
-      if (attachOnly || target !== terminalId) return;
-      const text = what === 'selection'
-        ? buildSelectedText().replace(/\n+$/, '')
-        : readTail(lines > 0 ? Math.floor(lines) : 0);
-      window.dispatchEvent(new CustomEvent<TerminalReadReply>(TERMINAL_READ_REPLY, { detail: { requestId, terminalId, text } }));
-    };
-    window.addEventListener(TERMINAL_READ, onReadRequest);
 
     // Handle Resize, once the size has settled (PTY_SIZE_SETTLE_MS).
     let sizeTimer = 0;
@@ -2629,7 +2598,6 @@ const TerminalView = ({
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener(TERMINAL_PASTE, onPasteRequest);
       window.removeEventListener(TERMINAL_CLEAR, onClearRequest);
-      window.removeEventListener(TERMINAL_READ, onReadRequest);
       window.visualViewport?.removeEventListener('resize', onVvResize);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       unlistenPromise.then(unlisten => unlisten());

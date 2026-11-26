@@ -37,8 +37,8 @@ doesn't meet gets repeated. When a feature or a privacy property changes,
 change these together: the README (Security & privacy, FAQ), `llms.txt`,
 `faq.jsonld`, and the `featureList` here. The points most likely to drift:
 
-- what cloud sync encrypts, and what the server still sees (metadata, and
-  a copy of the vault key sealed with the master password);
+- what is encrypted on the device (the vault, and an exported profile or a
+  copy in a folder, still locked with the master password);
 - the one anonymous GitHub releases request when the profile page opens;
 - Quick connect saves the host (and what was typed) to the root folder;
 - which protocols are labelled unencrypted (Telnet, plain VNC) and which

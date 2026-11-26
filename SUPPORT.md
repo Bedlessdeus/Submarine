@@ -16,9 +16,9 @@ Issues are public, so please leave out passwords, keys, server addresses and any
 
 The newest versions are on the [releases page](https://github.com/SinaXhpm/Submarine/releases).
 
-## Your data and your account
+## Your data
 
-The [privacy policy](PRIVACY.md) says what is kept and for how long. To delete your sync account and everything the server holds for it, open **Cloud sync → Delete account…** in the app, or use the [delete account page](https://submarine.sinaxhpm.com/delete-account/). For other requests about your data, or if you can't reach your account from the app, write to [sinaxhpm@gmail.com](mailto:sinaxhpm@gmail.com).
+The [privacy policy](PRIVACY.md) says what is kept and where. Submarine has no account and keeps your data only on your devices. For requests about your data, write to [sinaxhpm@gmail.com](mailto:sinaxhpm@gmail.com).
 
 ## Security problems
 

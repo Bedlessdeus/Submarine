@@ -1,20 +1,17 @@
-import { Fragment, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, forwardRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  AlertTriangle, ArrowBigUp, ArrowRight, ArrowUpCircle, Check, CheckCircle2, Cloud, CloudOff, Download,
-  Eye, EyeOff, Fingerprint, Github, HardDrive, History, Loader2, MessageSquare, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Trash2, Upload, X,
+  AlertTriangle, ArrowBigUp, ArrowRight, ArrowUpCircle, Check, CheckCircle2, Download,
+  Eye, EyeOff, Fingerprint, Github, HardDrive, Loader2, MoreHorizontal, Plus, RefreshCw, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
-import CloudPanel from "./CloudPanel";
-import { CloudConfigView, hostOf } from "./SyncServerSetting";
 import logoUrl from "../assets/logo-ui.png";
 import { IS_ANDROID, IS_IOS, IS_MOBILE } from "../util/platform";
 import { PRIVACY_URL } from "../util/links";
 import { readUpdateBeta } from "../util/updateChannel";
-import { openFeedback } from "./Feedback";
-import { useTextPrompt, useConfirm } from "../ui/confirm";
+import { useConfirm } from "../ui/confirm";
 import { forgetProfileBookmarks } from "../util/sftpBookmarks";
-import { t, tn, tx, useT } from "../i18n";
+import { t, tx, useT } from "../i18n";
 
 // Vault file header (lib.rs VAULT_MAGIC / VAULT_VERSION) — checked up front on
 // Android imports so a wrong file fails before the user picks a name.
@@ -34,15 +31,6 @@ const bytesToBase64 = (bytes: Uint8Array) => {
   return btoa(bin);
 };
 
-interface CloudStatus { signed_in: boolean; email: string | null; }
-// One personal profile as reported by the cloud (GET /sync/profiles). Names +
-// counts only — the server never sees the encrypted contents. `profile` is the
-// partition key (a name for legacy profiles, a UUID for new ones); `name` is the
-// human-readable label to show and to restore under.
-interface CloudProfile { profile: string; name: string; records: number; live_records: number; last_updated: string; }
-// A copy of a profile kept before a sync deleted or emptied something in it
-// (vault_backup.rs). `when` is in Unix seconds.
-interface KeptCopy { file: string; when: number; }
 // Result of the GitHub release check (backend: about::check_for_updates).
 // `has_update` is true only when `latest` is a strictly newer semver than the
 // running build.
@@ -73,15 +61,11 @@ interface AppInfo { version: string; updates: boolean; github_repo_url: string; 
 // The GitHub link's fallback, should app_info ever fail (about::GITHUB_REPO).
 const REPO_URL = "https://github.com/SinaXhpm/Submarine";
 
-// The picker's unit of display: one profile, wherever it lives. `local` = an
-// on-disk vault exists here; `cloud` = the matching cloud partition (or null).
-// Merging local + cloud into a single row is what lets the login screen be the
-// one place to SEE and MANAGE every profile — open it, export it, remove it
-// here, get it from the cloud, or delete it from the cloud.
-interface Row { name: string; local: boolean; cloud: CloudProfile | null; }
+// The picker's unit of display: one profile on this device.
+interface Row { name: string; }
 
 // What the page is busy with. One action at a time.
-type Pending = "unlock" | "quick" | "create" | "import" | "get" | "work";
+type Pending = "unlock" | "quick" | "create" | "import" | "work";
 
 // The profile opened last on this device is the one picked when the page
 // opens. Only its name is kept, which this page shows anyway. Storage can be
@@ -105,15 +89,11 @@ const cleanErr = (e: unknown) => String(e).replace(/^\[[A-Z_]+\]\s*/, "");
 // again when the page comes back after Lock: this outlives the page for that.
 let autoQuickTried = false;
 
-// When a kept copy was made, as a person reads it.
-const copyDate = (unix: number) =>
-  new Date(unix * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-
 // The backend's rules for a profile name (lib.rs validate_profile_name),
 // checked while it's typed, plus the names already taken. Case doesn't count:
 // the list matches names that way, and so do Windows file names.
 const RESERVED_NAME = /^(CON|PRN|AUX|NUL|COM\d|LPT\d)$/i;
-const nameProblem = (name: string, local: string[], cloud: string[]): string | null => {
+const nameProblem = (name: string, local: string[]): string | null => {
   if (!name) return null;
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return t("Use letters, numbers, - and _ only.");
   if (name.length > 32) return t("Use 32 characters at most.");
@@ -121,10 +101,6 @@ const nameProblem = (name: string, local: string[], cloud: string[]): string | n
   const key = name.toLowerCase();
   const here = local.find((p) => p.toLowerCase() === key);
   if (here) return t("There's already a profile named \"{name}\".", { name: here });
-  // A new profile is a different one, even under the same name: it would sit
-  // in the list as if it were the cloud one.
-  const there = cloud.find((p) => p.toLowerCase() === key);
-  if (there) return t("\"{name}\" is in your cloud. Get it from the list, or pick another name.", { name: there });
   return null;
 };
 
@@ -186,15 +162,14 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
   const [profiles, setProfiles] = useState<string[]>([]);
   // The first load only: a later reload keeps the list on screen.
   const [loading, setLoading] = useState(true);
-  // How the last action on a profile went (export, import, remove, get, delete
-  // from the cloud), at the top of the page.
+  // How the last action on a profile went (export, import, remove), at the
+  // top of the page.
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const busy = pending !== null;
 
-  // The open row (by display name). A local row opens to its password box; a
-  // cloud-only row to Get.
+  // The open row (by display name). It opens to its password box.
   const [selected, setSelected] = useState<string>("");
   const [password, setPassword] = useState("");
   // Why the last unlock failed, under the password box.
@@ -218,22 +193,9 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
   // `file` is the file's name, to show which one is being imported.
   const [importStaged, setImportStaged] = useState<{ sourcePath?: string; bytesB64?: string; name: string; file: string } | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
-  const [cloudOpen, setCloudOpen] = useState(false);
-
-  // Cloud status surfaced directly on this page so the user doesn't have
-  // to open the modal just to know if sync is connected or pending.
-  const [cloudStatus, setCloudStatus] = useState<CloudStatus>({ signed_in: false, email: null });
-  // The sync server's host, shown beside the account when it isn't the default.
-  const [cloudHost, setCloudHost] = useState<string | null>(null);
-  // Profiles that live in the signed-in cloud account. Merged with the local
-  // list below so a fresh device SHOWS the user's profiles instead of making
-  // them remember and type a name. Empty until signed in (or on network error).
-  const [cloudProfiles, setCloudProfiles] = useState<CloudProfile[]>([]);
-  // A click on refresh, while it runs.
-  const [refreshing, setRefreshing] = useState(false);
-  // The row whose actions menu is open, where to put it, what to focus when it
-  // closes, and the copies kept of that profile.
-  const [menu, setMenu] = useState<{ name: string; place: MenuPlace; from: HTMLElement | null; copies: KeptCopy[] } | null>(null);
+  // The row whose actions menu is open, where to put it, and what to focus
+  // when it closes.
+  const [menu, setMenu] = useState<{ name: string; place: MenuPlace; from: HTMLElement | null } | null>(null);
   // A newer published release than the running build, if any. Set only when
   // one actually exists, so the notice under the footer appears solely when
   // there's something to announce.
@@ -244,7 +206,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
   const [check, setCheck] = useState<"idle" | "checking" | "latest" | "none" | "error">("idle");
   const [checkError, setCheckError] = useState("");
 
-  const textPrompt = useTextPrompt();
   const confirm = useConfirm();
   const capsLock = useCapsLock();
 
@@ -276,40 +237,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
     }
   };
   useEffect(() => { reload(); /* eslint-disable-next-line */ }, []);
-
-  // Cloud connection + the account's profile list. Best-effort: a network
-  // failure must never block unlocking a local profile, so errors just leave
-  // the cloud side empty. A click on refresh (`manual`) says what went wrong.
-  const refreshCloud = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
-    try {
-      const s = await invoke<CloudStatus>("cloud_status");
-      setCloudStatus(s);
-      if (s.signed_in) {
-        invoke<CloudConfigView>("cloud_get_config")
-          .then((v) => setCloudHost(v.is_custom ? hostOf(v.server) : null))
-          .catch(() => setCloudHost(null));
-        try {
-          const cps = await invoke<CloudProfile[]>("cloud_list_sync_profiles");
-          // Hide empty / retired partitions (all-tombstone or escrow-only) —
-          // they'd just be noise in the picker.
-          setCloudProfiles(cps.filter((c) => c.live_records > 0));
-        } catch (e) {
-          setCloudProfiles([]);
-          if (manual) setError(t("Couldn't load your cloud profiles: {error}", { error: cleanErr(e) }));
-        }
-      } else {
-        setCloudProfiles([]);
-      }
-    } catch (e) {
-      // The panel can still be opened to retry.
-      if (manual) setError(t("Couldn't reach the cloud: {error}", { error: cleanErr(e) }));
-    } finally {
-      if (manual) setRefreshing(false);
-    }
-  }, [t]);
-
-  useEffect(() => { refreshCloud(); }, [refreshCloud]);
 
   // Check GitHub for a newer release (this page mounts on launch and on every
   // return to the picker; silentUpdateCheck asks once while the app runs).
@@ -429,28 +356,11 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
     onUnlocked(name);
   };
 
-  // Merge local + cloud into one ordered list, matched case-insensitively by
-  // display name (a local file and its cloud partition are the SAME profile
-  // even though the partition key may be an opaque UUID). Local-first, then
-  // alphabetical, so the profiles already on this device sit up top.
-  const buildRows = (): Row[] => {
-    const byKey = new Map<string, Row>();
-    for (const p of profiles) byKey.set(p.toLowerCase(), { name: p, local: true, cloud: null });
-    for (const c of cloudProfiles) {
-      const k = c.name.toLowerCase();
-      const existing = byKey.get(k);
-      if (existing) existing.cloud = c;
-      else byKey.set(k, { name: c.name, local: false, cloud: c });
-    }
-    return Array.from(byKey.values()).sort((a, b) =>
-      a.local !== b.local ? (a.local ? -1 : 1) : a.name.localeCompare(b.name)
-    );
-  };
-  const rows = buildRows();
+  // The profiles on this device, alphabetical.
+  const rows: Row[] = [...profiles].sort((a, b) => a.localeCompare(b)).map((name) => ({ name }));
 
-  // First run (nothing anywhere) drops straight into create; a returning user
-  // on a fresh device (cloud profiles, no local) still sees the list so they
-  // can Get them. `creating` is the explicit "New profile" toggle.
+  // First run (no profiles) drops straight into create. `creating` is the
+  // explicit "New profile" toggle.
   const firstRun = !loading && rows.length === 0;
   const showCreate = creating || firstRun;
 
@@ -506,7 +416,7 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
 
   // The create form's checks, live. Length counts characters the way the
   // backend does (code points, not UTF-16 units).
-  const nameIssue = nameProblem(newName.trim(), profiles, cloudProfiles.map((c) => c.name));
+  const nameIssue = nameProblem(newName.trim(), profiles);
   const nameHint = nameIssue ?? (triedCreate && !newName.trim() ? t("Give the profile a name.") : null);
   const longEnough = [...newPassword].length >= 8;
   const matches = newConfirmPassword.length > 0 && newPassword === newConfirmPassword;
@@ -610,9 +520,7 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
     }
   };
 
-  // An imported file is a profile of its own, so only names on this device
-  // are taken; the cloud one of the same name may well be this very profile.
-  const importIssue = importStaged ? nameProblem(importStaged.name.trim(), profiles, []) : null;
+  const importIssue = importStaged ? nameProblem(importStaged.name.trim(), profiles) : null;
 
   const cancelImport = () => { setImportStaged(null); setError(null); };
 
@@ -639,18 +547,12 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
     }
   };
 
-  // Remove the on-disk copy. If the cloud has a profile of this name, it may
-  // be this one and can be pulled back with its password; if not, it's gone
-  // for good — the confirm wording says which. The two are matched by name
-  // only, so it doesn't promise more than that.
+  // Remove the on-disk copy: it's gone for good.
   const removeLocal = async (name: string) => {
     if (busy) return;
-    const inCloud = cloudProfiles.some((c) => c.name.toLowerCase() === name.toLowerCase());
     const ok = await confirm({
       title: t("Remove from this device"),
-      message: inCloud
-        ? t("Remove \"{name}\" from this device?\n\nThe encrypted file here is deleted. Your cloud has a profile of this name: if it's this one, you can Get it again anytime with its password.", { name })
-        : t("Remove \"{name}\" from this device?\n\nThe encrypted file here is deleted. This profile is not in your cloud, so it will be gone for good.", { name }),
+      message: t("Remove \"{name}\" from this device?\n\nThe encrypted file here is deleted, so it will be gone for good.", { name }),
       destructive: true,
       okLabel: t("Remove"),
     });
@@ -661,7 +563,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
       forgetProfileBookmarks(name);
       forgetLastProfile(name);
       await reload();
-      refreshCloud();
     } catch (e) {
       setError(cleanErr(e));
     } finally {
@@ -669,109 +570,16 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
     }
   };
 
-  // Owner-only hard delete of the cloud copy (the /sync store is per-account, so
-  // you can only ever delete your own). Local copies are untouched.
-  const deleteFromCloud = async (row: Row) => {
-    if (!row.cloud || busy) return;
-    const ok = await confirm({
-      title: t("Delete from cloud"),
-      message: t("Delete \"{name}\" from your cloud?\n\nThis erases its synced copy and its restore key from the cloud, and can't be undone. Copies on your devices are NOT touched.\n\nThis device won't upload it again until you say so in the profile's Profile panel. Any other device that has it puts it back at its next sync, so remove it there first.", { name: row.name }),
-      destructive: true,
-      okLabel: t("Delete from cloud"),
-    });
-    if (!ok) return;
-    setPending("work"); setError(null); setInfo(null);
-    try {
-      const n = await invoke<number>("cloud_delete_profile", { profile: row.cloud.profile });
-      setInfo(tn(n, "Removed \"{name}\" from the cloud ({count} record).", "Removed \"{name}\" from the cloud ({count} records).", { name: row.name }));
-      // A cloud-only row is gone with it: open a local one instead.
-      if (!row.local) setSelected((prev) => (prev === row.name ? pickFrom(profiles, "") : prev));
-      await refreshCloud();
-    } catch (e) {
-      setError(cleanErr(e));
-    } finally {
-      setPending(null);
-    }
-  };
-
-  // Bring a cloud profile onto this device using nothing but its own password:
-  // that password unseals the cloud copy's key AND protects the copy saved
-  // here. One field, no separate recovery secret. Taken exactly as typed, as
-  // the unlock box takes it: a space at either end is part of the password.
-  const bringDown = async (c: CloudProfile) => {
-    if (busy) return;
-    setError(null); setInfo(null);
-    const pw = await textPrompt({
-      title: t("Get \"{name}\"", { name: c.name }),
-      message: t("Enter THIS profile's password — the same one you open it with. It unlocks the cloud copy and protects the copy saved on this device."),
-      placeholder: t("Profile password"),
-      password: true,
-      keepWhitespace: true,
-      okLabel: t("Get it"),
-      validate: (v: string) => (v.length < 1 ? t("Enter the password") : null),
-    });
-    if (pw === null) return;
-    setPending("get");
-    try {
-      const rep = await invoke<{ pushed: number; pulled: number }>("restore_personal_profile", {
-        cloudProfile: c.profile, localName: c.name, vaultPassword: pw,
-      });
-      setInfo(tn(rep.pulled, "\"{name}\" is now on this device — pulled {count} item. Open it below with the same password.", "\"{name}\" is now on this device — pulled {count} items. Open it below with the same password.", { name: c.name }));
-      await reload();
-      setSelected(c.name);
-      refreshCloud();
-    } catch (e) {
-      setError(cleanErr(e));
-    } finally {
-      setPending(null);
-    }
-  };
-
-  // Go back to a copy kept before a sync deleted or emptied something. What
-  // the profile holds now is kept too, so the wrong copy can be undone the same
-  // way. Only the backend's put-back works: a file renamed back by hand loses
-  // the same rows again at the next sync.
-  const putBack = async (name: string, copy: KeptCopy) => {
-    if (busy) return;
-    const when = copyDate(copy.when);
-    const ok = await confirm({
-      title: t("Put this copy back?"),
-      message: t("Go back to \"{name}\" as it was on {when}?\n\nWhat a sync deleted or emptied since then comes back here and, at the next sync, on your other devices too. What the profile holds now is kept as another copy.", { name, when }),
-      okLabel: t("Put it back"),
-    });
-    if (!ok) return;
-    setPending("work"); setError(null); setInfo(null);
-    try {
-      await invoke("restore_profile_copy", { name, file: copy.file });
-      setInfo(t("\"{name}\" is back as it was on {when}. Open it with its password.", { name, when }));
-    } catch (e) {
-      setError(cleanErr(e));
-    } finally {
-      setPending(null);
-    }
-  };
-
-  // Opens a row's menu, with the copies kept of that profile in it.
-  const openMenu = async (name: string, place: MenuPlace, from: HTMLElement | null) => {
-    const copies = await invoke<KeptCopy[]>("profile_copies", { name }).catch(() => []);
-    setMenu({ name, place, from, copies });
+  const openMenu = (name: string, place: MenuPlace, from: HTMLElement | null) => {
+    setMenu({ name, place, from });
   };
 
   // A row's actions, in its ⋯ menu. The ones that ask first end in "…".
   const menuItems = (row: Row): MenuItem[] => {
-    const items: MenuItem[] = [];
-    if (row.local) {
-      items.push({ label: t("Export…"), icon: <Download size={14} />, onSelect: () => exportProfile(row.name) });
-      for (const copy of menu?.copies ?? []) {
-        items.push({ label: t("Put back the copy of {when}…", { when: copyDate(copy.when) }), icon: <History size={14} />, onSelect: () => putBack(row.name, copy) });
-      }
-      items.push({ label: t("Remove from this device…"), icon: <Trash2 size={14} />, danger: true, onSelect: () => removeLocal(row.name) });
-    } else if (row.cloud) {
-      const c = row.cloud;
-      items.push({ label: t("Get on this device…"), icon: <Download size={14} />, onSelect: () => bringDown(c) });
-    }
-    if (row.cloud) items.push({ label: t("Delete from cloud…"), icon: <CloudOff size={14} />, danger: true, onSelect: () => deleteFromCloud(row) });
-    return items;
+    return [
+      { label: t("Export…"), icon: <Download size={14} />, onSelect: () => exportProfile(row.name) },
+      { label: t("Remove from this device…"), icon: <Trash2 size={14} />, danger: true, onSelect: () => removeLocal(row.name) },
+    ];
   };
   const menuRow = menu ? rows.find((r) => r.name === menu.name) : undefined;
 
@@ -972,22 +780,10 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
             </div>
           </form>
         ) : (
-          /* ---- Your profiles (local + cloud, one list) ---- */
+          /* ---- Your profiles ---- */
           <section aria-label={t("Your profiles")}>
             <div className="mb-2 flex h-7 items-center justify-between pl-1">
               <h2 className="text-[12px] font-semibold text-zinc-500">{t("Your profiles")}</h2>
-              {cloudStatus.signed_in && (
-                <button
-                  type="button"
-                  onClick={() => refreshCloud(true)}
-                  disabled={busy || refreshing}
-                  title={t("Refresh from cloud")}
-                  aria-label={t("Refresh from cloud")}
-                  className="grid h-7 w-7 place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-primary disabled:opacity-40"
-                >
-                  <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
-                </button>
-              )}
             </div>
 
             <ul className="space-y-2">
@@ -1008,7 +804,7 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
                       onContextMenu={(e) => {
                         e.preventDefault();
                         if (busy) return;
-                        void openMenu(row.name, { x: e.clientX, top: e.clientY, bottom: e.clientY, end: false }, e.currentTarget.querySelector("button"));
+                        openMenu(row.name, { x: e.clientX, top: e.clientY, bottom: e.clientY, end: false }, e.currentTarget.querySelector("button"));
                       }}
                     >
                       <button
@@ -1018,17 +814,17 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
                         aria-expanded={open}
                         className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl py-3 pl-3 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
                       >
-                        <Avatar name={row.name} local={row.local} />
+                        <Avatar name={row.name} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[14px] font-medium leading-5 text-zinc-100">{row.name}</span>
-                          <RowStatus row={row} />
+                          <RowStatus />
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={(e) => {
                           const r = e.currentTarget.getBoundingClientRect();
-                          void openMenu(row.name, { x: r.right, top: r.top, bottom: r.bottom, end: true }, e.currentTarget);
+                          openMenu(row.name, { x: r.right, top: r.top, bottom: r.bottom, end: true }, e.currentTarget);
                         }}
                         disabled={busy}
                         aria-haspopup="menu"
@@ -1041,7 +837,7 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
                       </button>
                     </div>
 
-                    {open && (row.local ? (
+                    {open && (
                       <form
                         onSubmit={(e) => { e.preventDefault(); unlockSelected(); }}
                         aria-busy={pending === "unlock"}
@@ -1090,21 +886,7 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
                           </button>
                         )}
                       </form>
-                    ) : (
-                      <div className="space-y-2.5 px-3 pb-3">
-                        <p className="text-[12px] leading-snug text-zinc-400">
-                          {t("Not on this device yet. Get it with this profile's password.")}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => row.cloud && bringDown(row.cloud)}
-                          disabled={busy}
-                          className="flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 text-[13px] font-semibold text-primary transition-colors hover:bg-primary hover:text-black disabled:pointer-events-none disabled:opacity-40"
-                        >
-                          {pending === "get" ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} {t("Get on this device")}
-                        </button>
-                      </div>
-                    ))}
+                    )}
                   </li>
                 );
               })}
@@ -1127,10 +909,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
           </section>
         )}
 
-        {/* Cloud status — always visible. Signed-out shows a Connect link;
-            signed-in shows the account and a way into Manage. */}
-        <CloudBar status={cloudStatus} host={cloudHost} busy={busy} firstRun={firstRun} onManage={() => setCloudOpen(true)} />
-
         {/* GitHub, the update check and the running version side by side,
             with a live "new version" notice underneath when one is available
             (the check steps aside then — the notice says it all). A copy
@@ -1140,8 +918,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
             <FooterButton onClick={openRepo} title={t("Open Submarine on GitHub")} icon={<Github size={12} />} label="GitHub" />
             <FooterDot />
             <FooterButton onClick={() => openLink(PRIVACY_URL)} title={t("What Submarine stores and sends: the privacy policy")} icon={<ShieldCheck size={12} />} label={t("Privacy")} />
-            <FooterDot />
-            <FooterButton onClick={() => openFeedback()} title={t("Send a message to the developer")} icon={<MessageSquare size={12} />} label={t("Feedback")} />
             {!update && appInfo?.updates !== false && (
               <>
                 <FooterDot />
@@ -1198,17 +974,6 @@ const ProfileSelectPage = ({ onUnlocked }: Props) => {
           onClose={closeMenu}
         />
       )}
-
-      <CloudPanel
-        isOpen={cloudOpen}
-        onClose={() => {
-          setCloudOpen(false);
-          // The modal may have logged in/out or changed cloud state —
-          // re-pull so the bar (and profile list) reflects reality.
-          refreshCloud();
-        }}
-        onLocalProfilesChanged={reload}
-      />
     </div>
   );
 };
@@ -1231,42 +996,23 @@ const avatarTone = (name: string) => {
   return AVATAR_TONES[h % AVATAR_TONES.length];
 };
 
-// The profile's initial. A cloud-only profile gets a dashed outline instead:
-// it isn't on this device yet.
-const Avatar = ({ name, local }: { name: string; local: boolean }) => (
+// The profile's initial.
+const Avatar = ({ name }: { name: string }) => (
   <span
     aria-hidden
-    className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[15px] font-semibold ${
-      local ? `${avatarTone(name)} ring-1 ring-inset ring-white/[0.06]` : "border border-dashed border-zinc-600 text-zinc-400"
-    }`}
+    className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[15px] font-semibold ${avatarTone(name)} ring-1 ring-inset ring-white/[0.06]`}
   >
     {(Array.from(name)[0] ?? "?").toUpperCase()}
   </span>
 );
 
 // Where a profile lives, under its name.
-const RowStatus = ({ row }: { row: Row }) => {
+const RowStatus = () => {
   const t = useT();
-  if (!row.local) {
-    const n = row.cloud?.live_records ?? 0;
-    return (
-      <span className="flex items-center gap-1 text-[11.5px] leading-4 text-primary/80">
-        <Cloud size={11} className="shrink-0" />
-        <span className="truncate">{tn(n, "In your cloud · {count} item", "In your cloud · {count} items")}</span>
-      </span>
-    );
-  }
   return (
     <span className="flex items-center gap-1 text-[11.5px] leading-4 text-zinc-500">
       <HardDrive size={11} className="shrink-0" />
       <span className="truncate">{t("On this device")}</span>
-      {row.cloud && (
-        <>
-          <span aria-hidden className="text-zinc-700">·</span>
-          <Cloud size={11} className="shrink-0 text-emerald-400/80" />
-          <span className="text-emerald-400/80">{t("Synced")}</span>
-        </>
-      )}
     </span>
   );
 };
@@ -1487,7 +1233,7 @@ const RowMenu = ({ label, items, place, onClose }: {
   );
 };
 
-// A low-key text button for the footer row under the cloud bar.
+// A low-key text button for the footer row.
 const FooterButton = ({
   onClick, disabled, title, icon, label, tone,
 }: {
@@ -1507,55 +1253,5 @@ const FooterButton = ({
 );
 
 const FooterDot = () => <span aria-hidden className="text-zinc-700 select-none">·</span>;
-
-const CloudBar = ({
-  status, host, busy, firstRun, onManage,
-}: {
-  status: CloudStatus;
-  host: string | null;
-  busy: boolean;
-  firstRun: boolean;
-  onManage: () => void;
-}) => {
-  const t = useT();
-  // Signed-out: a light link rather than another full-width button — the
-  // user hasn't asked for cloud yet, so it shouldn't compete with the
-  // profiles. On a first run it's how a returning user finds theirs.
-  if (!status.signed_in) {
-    return (
-      <div className="mt-4 flex flex-col items-center gap-0.5">
-        {firstRun && <span className="text-[12px] text-zinc-500">{t("Already have profiles in the cloud?")}</span>}
-        <button
-          type="button"
-          onClick={onManage}
-          className="flex h-9 items-center gap-2 rounded-full px-4 text-[12.5px] text-zinc-400 transition-colors hover:bg-primary/[0.07] hover:text-primary"
-        >
-          <Cloud size={14} /> {t("Connect cloud sync")}
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className={`${CARD} mt-4 flex items-center gap-3 py-2 pl-2.5 pr-1.5`}>
-      <span className="relative grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
-        <Cloud size={15} />
-        <span aria-hidden className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-background" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12.5px] text-zinc-200">{status.email}</span>
-        <span className="block truncate text-[11px] text-zinc-500">{host ? t("Signed in · {host}", { host }) : t("Signed in")}</span>
-      </span>
-      <button
-        type="button"
-        onClick={onManage}
-        disabled={busy}
-        title={t("Manage cloud account")}
-        className="h-8 shrink-0 rounded-lg px-3 text-[12px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-40"
-      >
-        {t("Manage")}
-      </button>
-    </div>
-  );
-};
 
 export default ProfileSelectPage;

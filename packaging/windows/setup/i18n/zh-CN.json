@@ -50,7 +50,7 @@
   "un.heading": "卸载 Submarine？",
   "un.body": "这会从本机删除 Submarine。",
   "un.data": "同时删除我的配置文件和设置",
-  "un.dataHint": "删除加密的配置文件（包括其中的服务器、密码和密钥）、云端登录状态以及本机上的设置。你的云端账号不受影响。",
+  "un.dataHint": "删除加密的配置文件（包括其中的服务器、密码和密钥）、云端登录状态以及本机上的设置。",
   "un.button": "卸载",
   "un.progress": "正在删除 Submarine",
   "un.done": "Submarine 已删除",

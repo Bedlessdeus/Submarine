@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Settings, Palette, RefreshCw, List, Cloud, Minus, Plus, ArrowRight, X, KeyRound, EyeOff, ExternalLink, MessageSquare, ArrowUpCircle } from "lucide-react";
-import { openFeedback } from "./Feedback";
+import { Settings, Palette, RefreshCw, List, Minus, Plus, ArrowRight, X, KeyRound, EyeOff, ExternalLink, ArrowUpCircle } from "lucide-react";
 import {
   MAX_FONT_SIZE, MIN_FONT_SIZE, clampFontSize, fontFamilyCss,
   isFontAvailable, primaryFontName, sanitizeFontFamily,
@@ -11,8 +10,6 @@ import {
 } from "../util/shellSync";
 import { invoke } from "@tauri-apps/api/core";
 import CopyValue from "./CopyValue";
-import { AiSettings } from "./ai/AiSettings";
-import { AgentSettings } from "./agents/AgentSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { useIsNarrow } from "../hooks/useViewport";
 import FontPicker from "./FontPicker";
@@ -23,7 +20,7 @@ import {
   parseWindowsTerminalScheme, schemeToWindowsTerminalJson,
 } from "../util/terminalTheme";
 import { IS_ANDROID, IS_MOBILE } from "../util/platform";
-import { LANGUAGES, languageSetting, setLanguageSetting, systemLanguage, tk, tx, useLanguage, useT } from "../i18n";
+import { LANGUAGES, languageSetting, setLanguageSetting, systemLanguage, tk, useLanguage, useT } from "../i18n";
 import { translationIssueUrl } from "../util/links";
 import {
   DEFAULT_LOG_FILE_NAME, LogMode, SessionLogDefaults, readSessionLogDefaults, writeSessionLogDefaults,
@@ -903,18 +900,13 @@ function ShellConfigSyncSettings({ servers }: { servers: any[] }) {
 
 // Settings → Language (src/i18n): the system's language when the app has it,
 // English otherwise, or a fixed choice. Per device, like the rest here. Below
-// it, a word to native speakers: the translations were made with AI. "Suggest
-// a fix" opens Send feedback with the language on the message's first line;
-// a GitHub issue, titled with the language, is the other way.
+// it, a word to native speakers: the translations were made with AI. A GitHub
+// issue, titled with the language, is the way to suggest a fix.
 function LanguageSetting() {
   const t = useT();
   const lang = useLanguage();
   const sys = LANGUAGES.find((l) => l.id === systemLanguage());
   const [linkError, setLinkError] = useState("");
-  const suggest = () => {
-    const name = LANGUAGES.find((l) => l.id === lang)?.name ?? lang;
-    openFeedback({ prefill: `${t("Language")}: ${name} (${lang})\n\n` });
-  };
   const githubIssue = () => {
     setLinkError("");
     invoke("open_external_url", { url: translationIssueUrl(lang) })
@@ -946,19 +938,11 @@ function LanguageSetting() {
         <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
             type="button"
-            onClick={suggest}
+            onClick={githubIssue}
             className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg border border-white/10 bg-white/5 text-[12px] text-zinc-200 hover:bg-white/10 hover:text-white transition-colors"
           >
-            <MessageSquare size={12} aria-hidden="true" />
-            {t("Suggest a fix")}
-          </button>
-          <button
-            type="button"
-            onClick={githubIssue}
-            className="inline-flex items-center gap-1 min-h-[40px] sm:min-h-0 text-[11.5px] text-zinc-500 hover:text-zinc-200 transition-colors"
-          >
-            <ExternalLink size={11} aria-hidden="true" />
-            {t("or open a GitHub issue")}
+            <ExternalLink size={12} aria-hidden="true" />
+            {t("Open a GitHub issue")}
           </button>
         </div>
         {linkError && <p role="alert" className="basis-full text-[11px] text-red-300">{linkError}</p>}
@@ -967,7 +951,7 @@ function LanguageSetting() {
   );
 }
 
-const SettingsPanel = ({ settings, setSettings, onOpenLogs, onOpenAiChats, onOpenAgents, servers = [] }: any) => {
+const SettingsPanel = ({ settings, setSettings, onOpenLogs, servers = [] }: any) => {
   const t = useT();
   const narrow = useIsNarrow();
   const accentColors = [
@@ -1014,7 +998,7 @@ const SettingsPanel = ({ settings, setSettings, onOpenLogs, onOpenAiChats, onOpe
         <p className="text-[13px] text-zinc-400 mt-2">
           {t("Tweak how Submarine looks and feels.")}
           {' '}
-          <span className="text-zinc-500 italic">{t("Per-device — preferences live in this machine's local storage and don't sync with your cloud profile.")}</span>
+          <span className="text-zinc-500 italic">{t("Per-device — preferences live in this machine's local storage.")}</span>
         </p>
       </header>
 
@@ -1145,11 +1129,6 @@ const SettingsPanel = ({ settings, setSettings, onOpenLogs, onOpenAiChats, onOpe
           </section>
         )}
 
-        <AiSettings servers={servers} onOpenChats={onOpenAiChats} />
-
-        {/* Agents on this computer reach servers through Submarine: desktop only. */}
-        {!IS_MOBILE && <AgentSettings onOpenPanel={onOpenAgents} />}
-
         {IS_ANDROID && (
           <section className="break-inside-avoid space-y-3 mb-4 sm:mb-8">
             <div className="flex items-center gap-2 text-zinc-400 font-semibold text-xs">
@@ -1183,60 +1162,6 @@ const SettingsPanel = ({ settings, setSettings, onOpenLogs, onOpenAiChats, onOpe
             </div>
           </section>
         )}
-
-        {/* Help & feedback: a message to the developer (components/Feedback.tsx). */}
-        <section className="break-inside-avoid space-y-3 mb-4 sm:mb-8">
-          <div className="flex items-center gap-2 text-zinc-400 font-semibold text-xs">
-            <MessageSquare size={14} /> {t("Help & feedback")}
-          </div>
-          <div className="bg-shade-121215 border border-white/5 rounded-2xl p-6 space-y-4 shadow-xl">
-            <p className="text-sm text-zinc-400 leading-relaxed">
-              {t("Found a problem, have an idea, or know a better word for a translation? Send a message to the developer. Only what you type is sent.")}
-            </p>
-            <button
-              type="button"
-              onClick={() => openFeedback()}
-              className="px-4 min-h-[40px] h-10 sm:h-9 sm:min-h-0 bg-primary/10 border border-primary/30 text-primary rounded-xl text-xs font-semibold hover:bg-primary hover:text-zinc-950 transition-all w-full flex items-center justify-center gap-2"
-            >
-              <MessageSquare size={14} /> {t("Send feedback")}
-            </button>
-          </div>
-        </section>
-
-        {/* Cloud Section */}
-        <section className="break-inside-avoid space-y-3 mb-4 sm:mb-8">
-          <div className="flex items-center gap-2 text-zinc-400 font-semibold text-xs">
-            <Cloud size={14} /> {t("Cloud sync")}
-          </div>
-
-          <div className="bg-shade-121215 border border-white/5 rounded-2xl p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-zinc-100">{t("Auto-sync")}</div>
-                <p className="text-[12px] text-zinc-400 leading-relaxed mt-1">
-                  {t("Keep open profiles synced in the background — shortly after you make a change, when you return to the window, and every few minutes to pull in others' edits on shared profiles. Turn off to sync only with the manual button.")}
-                </p>
-              </div>
-              <button
-                role="switch"
-                aria-label={t("Auto-sync")}
-                aria-checked={settings.autoSync !== false}
-                onClick={() => setSettings((s: any) => ({ ...s, autoSync: !(s.autoSync !== false) }))}
-                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors ${settings.autoSync !== false ? 'bg-primary' : 'bg-zinc-700'}`}
-              >
-                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-knob transition-all ${settings.autoSync !== false ? 'left-[22px]' : 'left-0.5'}`} />
-              </button>
-            </div>
-
-            {settings.autoSync !== false && (
-              <div className="border-t border-white/5 pt-4 text-[12px] text-zinc-400">
-                {tx("Currently checking every {interval}. Change it on the Profile tab, next to Sync now.", {
-                  interval: <span className="text-zinc-100 font-semibold">{t("{count} min", { count: settings.syncIntervalMin ?? 5 })}</span>,
-                })}
-              </div>
-            )}
-          </div>
-        </section>
 
         {/* Updates Section */}
         {updatesOn && (

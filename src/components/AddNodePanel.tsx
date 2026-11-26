@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Cpu, X, Link2, ArrowLeft, ArrowLeftRight, ArrowRight, Shield, ShieldAlert, Key, User, FolderPlus, Download, CheckSquare, Square, History, Plus, Copy, Play, FlaskConical } from "lucide-react";
 import PasswordField from "./PasswordField";
-import { useConfirm, useTextPrompt } from "../ui/confirm";
+import { useTextPrompt } from "../ui/confirm";
 import { useSlideOverFocus } from "../ui/slideOverFocus";
 import { FormError, unsavedQuestion, useUnsavedGuard } from "../ui/slideOverForm";
 import { folderTree } from "../util/folderTree";
@@ -126,7 +126,6 @@ const AddNodePanel = ({ isOpen, onClose, newNode, setNewNode, onSave, credential
   const [generatedKey, setGeneratedKey] = useState<{ id: number; name: string; publicKey: string } | null>(null);
   const [publicKeyCopied, setPublicKeyCopied] = useState(false);
   const textPrompt = useTextPrompt();
-  const confirm = useConfirm();
   const panelRef = useSlideOverFocus(isOpen);
 
   // The panel stays mounted and slides off-screen rather than unmounting, so
@@ -317,51 +316,10 @@ const AddNodePanel = ({ isOpen, onClose, newNode, setNewNode, onSave, credential
     const keysByPath = new Map<string, ImportedSshKey | null>();
     let keysAttached = 0;
     let keysNeedingPassphrase = 0;
-    // Key files from this computer, going into a shared profile, would sync
-    // to everyone it's shared with: ask first. The safe answer (Escape, or
-    // the focused button) imports the hosts without them.
-    const keyFiles = [
-      ...new Set(importHosts.filter((h) => importSelected.has(h.host_alias) && h.identity_file).map((h) => h.identity_file as string)),
-    ];
-    let withKeys = true;
-    // FileZilla's site list keeps passwords: in a shared profile they would go
-    // to everyone it's shared with, so they are asked about too. The safe
-    // answer leaves them out (each server asks when connecting).
-    const withPasswordsAsked = importHosts.some((h) => importSelected.has(h.host_alias) && h.password);
-    const sharedProfile = keyFiles.length > 0 || withPasswordsAsked
-      ? await invoke<{ current: string | null }>("share_key_state").then((s) => !!s.current).catch(() => false)
-      : false;
-    let withPasswords = true;
-    if (withPasswordsAsked && sharedProfile) {
-      withPasswords = await confirm({
-        title: t("Add saved passwords to a shared profile?"),
-        message: t("This profile is shared. The passwords saved with these sites would go to everyone you share it with. Import the sites with them, or without (each one asks when connecting)?"),
-        okLabel: t("Import with passwords"),
-        cancelLabel: t("Without passwords"),
-        safeDefault: true,
-      });
-    }
-    if (keyFiles.length > 0) {
-      const shared = sharedProfile;
-      if (shared) {
-        withKeys = await confirm({
-          title: t("Add your key files to a shared profile?"),
-          message: tn(
-            keyFiles.length,
-            "This profile is shared. This private key from this computer would go to everyone you share it with: {keys}. Import the hosts with it, or without (you can pick keys for them later)?",
-            "This profile is shared. These private keys from this computer would go to everyone you share it with: {keys}. Import the hosts with them, or without (you can pick keys for them later)?",
-            { keys: keyFiles.join(", ") },
-          ),
-          okLabel: t("Import with keys"),
-          cancelLabel: t("Without keys"),
-          safeDefault: true,
-        });
-      }
-    }
     for (const host of importHosts) {
       if (!importSelected.has(host.host_alias)) continue;
       let key: ImportedSshKey | null = null;
-      if (host.identity_file && withKeys) {
+      if (host.identity_file) {
         if (keysByPath.has(host.identity_file)) {
           key = keysByPath.get(host.identity_file) ?? null;
         } else {
@@ -392,8 +350,8 @@ const AddNodePanel = ({ isOpen, onClose, newNode, setNewNode, onSave, credential
           // entry without User): leave it blank, so connecting asks
           // "Login as" — where empty still means root (#72).
           username: host.user ? host.user.trim() : "",
-          // A password FileZilla kept (and, in a shared profile, allowed).
-          password: host.password && withPasswords && !key ? host.password : null,
+          // A password FileZilla kept.
+          password: host.password && !key ? host.password : null,
           credentialId: null,
           folderId: null,
           proxyType: "none",

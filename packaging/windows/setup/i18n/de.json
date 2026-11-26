@@ -50,7 +50,7 @@
   "un.heading": "Submarine deinstallieren?",
   "un.body": "Damit wird Submarine von diesem Computer entfernt.",
   "un.data": "Auch meine Profile und Einstellungen löschen",
-  "un.dataHint": "Löscht die verschlüsselten Profile mit ihren Servern, Passwörtern und Schlüsseln, die Cloud-Anmeldung und die Einstellungen auf diesem Computer. Ihr Cloud-Konto bleibt unverändert.",
+  "un.dataHint": "Löscht die verschlüsselten Profile mit ihren Servern, Passwörtern und Schlüsseln, die Cloud-Anmeldung und die Einstellungen auf diesem Computer.",
   "un.button": "Deinstallieren",
   "un.progress": "Submarine wird entfernt",
   "un.done": "Submarine wurde entfernt",

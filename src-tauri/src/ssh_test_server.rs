@@ -67,8 +67,6 @@ pub(crate) struct TestServer {
     /// Leave every channel open unanswered, as a wedged server does that still
     /// answers keepalives.
     no_answer_to_opens: bool,
-    /// Turn every channel open down, as a server at its MaxSessions limit does.
-    refuse_opens: bool,
     /// Answer every `exec` with what the client sends on stdin, then exit
     /// status 0 at its EOF.
     echo_stdin: bool,
@@ -145,11 +143,6 @@ impl TestServer {
     /// A server that never answers a channel open.
     pub(crate) fn not_answering_opens() -> Self {
         Self { no_answer_to_opens: true, ..Self::default() }
-    }
-
-    /// A server that turns every channel open down.
-    pub(crate) fn refusing_opens() -> Self {
-        Self { refuse_opens: true, ..Self::default() }
     }
 
     /// A server that answers every command with what the client sends on
@@ -295,10 +288,6 @@ impl server::Handler for TestServer {
         if self.no_answer_to_opens {
             // Dropped, the reply would be a refusal.
             std::mem::forget(reply);
-            return Ok(());
-        }
-        if self.refuse_opens {
-            drop(reply);
             return Ok(());
         }
         reply.accept().await;

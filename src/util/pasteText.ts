@@ -53,9 +53,8 @@ export interface WriteToTerminal {
 
 /**
  * Put text in a terminal as a paste, bracketed when the program there asked
- * for that: the Library's Run and Paste, and the AI's "Insert into terminal"
- * (always `enter: false`). Such text isn't typed here (a Library in a shared
- * profile can be anyone's, a reply is the model's) and the caller may show
+ * for that: the Library's Run and Paste. Such text isn't typed here (a
+ * Library in a shared profile can be anyone's) and the caller may show
  * only the start of it. So no control character or other hidden one goes in
  * (util/hiddenChars), and what can't be seen whole is shown whole first: more
  * than one line, a run of 16 or more blanks, or a line to be run that the

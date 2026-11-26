@@ -13,7 +13,7 @@ finish-args:
   - --socket=fallback-x11
   - --share=ipc
   - --device=dri
-  # SSH, SFTP, tunnels, RDP, VNC, cloud sync.
+  # SSH, SFTP, tunnels, RDP, VNC.
   - --share=network
   # Logins through the user's SSH agent.
   - --socket=ssh-auth

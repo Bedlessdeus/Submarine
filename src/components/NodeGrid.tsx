@@ -1,13 +1,10 @@
-import { Search, Plus, Server, Folder, FolderPlus, ChevronLeft, ChevronRight, Trash2, Edit2, Zap, Check, X, Copy, GripVertical, ShieldAlert, KeyRound, Sparkles, LayoutGrid, List } from "lucide-react";
+import { Search, Plus, Server, Folder, FolderPlus, ChevronLeft, ChevronRight, Trash2, Edit2, Zap, Check, X, Copy, GripVertical, ShieldAlert, LayoutGrid, List } from "lucide-react";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useConfirm } from "../ui/confirm";
 import { HeldReview } from "./HeldReview";
-import { HeldDeletions } from "./HeldDeletions";
 import { folderTree } from "../util/folderTree";
 import { tn, useT } from "../i18n";
-import { ai, AI_LEVEL_EVENT, type Level } from "../util/aiApi";
-import { LevelMenu } from "./ai/LevelPicker";
 import { PROTOCOL_ICON, USUAL_PORT, TAB_DOT, avatarStyle, protocolOf } from "../util/serverLook";
 
 // The servers as a grid of cards or as a list, kept on this device.
@@ -15,7 +12,7 @@ const VIEW_KEY = "submarine-servers-view";
 // The list's columns: name, address, type, the open tab, the buttons.
 const LIST_COLS = "grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_4.5rem_minmax(0,9rem)_7rem] items-center gap-3";
 
-export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFolderId: activeFolderIdProp, onActiveFolderChange, onOpenServer, onEditServer, onAddClick, onQuickConnect, onRemoveServer, onRemoveFolder, onRenameFolder, onCreateFolder, onMoveServer, onMoveFolder, onCloneServer, onReorderServers, onAllowHeld, keyChange, onAcceptKey, shareGrant, onUnlockSharing, heldDeletions, onResolveDeletions, isMobile }: any) => {
+export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFolderId: activeFolderIdProp, onActiveFolderChange, onOpenServer, onEditServer, onAddClick, onQuickConnect, onRemoveServer, onRemoveFolder, onRenameFolder, onCreateFolder, onMoveServer, onMoveFolder, onCloneServer, onReorderServers, onAllowHeld, isMobile }: any) => {
   const t = useT();
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -86,51 +83,11 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
   const heldCount: number = (servers || []).reduce((n: number, s: any) => n + (s.held?.length || 0), 0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const closeReview = useCallback(() => setReviewOpen(false), []);
-  // Deletions someone else's sync would have made here, held until the user
-  // decides (see HeldDeletions).
-  const deletionCount: number = (heldDeletions || []).length;
-  const [deletionsOpen, setDeletionsOpen] = useState(false);
-  const closeDeletions = useCallback(() => setDeletionsOpen(false), []);
   // Native window.confirm() is a silent no-op inside Tauri's Android WebView
   // (same shim gap useTextPrompt was added for), so the delete buttons here
   // silently did nothing on Android after v0.2.32 made the action cluster
   // always-visible on mobile. Route through the themed useConfirm hook.
   const confirm = useConfirm();
-  // A shared profile's new key, waiting for the user's OK: they compare its
-  // fingerprint with the one in the owner's Profile panel first. Cancel has
-  // the focus, so a stray Enter doesn't accept it. The answer goes with the
-  // fingerprint shown: the waiting key can change while the dialog is open.
-  const reviewKey = async () => {
-    if (!keyChange || !onAcceptKey) return;
-    const shown: string = keyChange;
-    const ok = await confirm({
-      title: t("Use the new key?"),
-      message: t("This shared profile's key was replaced, usually because its owner removed someone. The new key's fingerprint is {fingerprint}. Ask the owner whether their Profile panel shows the same one. If it doesn't, the key didn't come from them: don't use it.", { fingerprint: shown }),
-      okLabel: t("Use the new key"),
-      cancelLabel: t("Not now"),
-      safeDefault: true,
-    });
-    if (ok) onAcceptKey(shown);
-  };
-  // The AI assistant's level per server, for the red mark on Auto and Full
-  // access. Only servers off the default are listed, and none when the
-  // assistant was never used: an error just leaves the marks off.
-  const [aiLevels, setAiLevels] = useState<Map<string, Level>>(() => new Map());
-  useEffect(() => {
-    let latest = 0;
-    const load = () => {
-      const n = ++latest;
-      ai.serverLevels()
-        .then((list) => { if (n === latest) setAiLevels(new Map(list.map((x) => [x.server_uuid, x.level]))); })
-        .catch(() => {});
-    };
-    load();
-    window.addEventListener(AI_LEVEL_EVENT, load);
-    return () => { latest = -1; window.removeEventListener(AI_LEVEL_EVENT, load); };
-  }, []);
-  // The card whose "AI permission level…" menu is open, and its button.
-  const [aiMenu, setAiMenu] = useState<{ uuid: string; name: string; anchor: HTMLElement } | null>(null);
-  const closeAiMenu = useCallback(() => setAiMenu(null), []);
   // Folder navigation is controlled when the parent passes both props, so the
   // selection survives NodeGrid unmount/remount (the parent sticks it onto
   // its own state). Falls back to local state for older callers that don't
@@ -505,11 +462,6 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
   // renders as a dashed placeholder holding the slot; the floating clone
   // (portal, below) is what the pointer carries.
   const renderServer = (s: any) => {
-    const aiLevel: Level | undefined = s.uuid ? aiLevels.get(s.uuid) : undefined;
-    // The assistant works in SSH sessions. A server with a level set keeps
-    // the item, so the level can still be changed back.
-    const aiOffered = !!s.uuid && (!['rdp', 'telnet', 'vnc'].includes(s.protocol) || aiLevel !== undefined);
-    const aiMenuOpen = !!aiMenu && aiMenu.uuid === s.uuid;
     const Icon = PROTOCOL_ICON[protocolOf(s)];
     const tab: string | undefined = serverTabs?.[s.id];
     if (dragId === s.id) {
@@ -551,37 +503,8 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
       </h3>
     );
 
-    // Auto or Full access: red, like the SFTP root badge.
-    const aiMark = (aiLevel === 'auto' || aiLevel === 'full') && (
-      <span
-        title={aiLevel === 'full'
-          ? "Full access: the AI assistant runs every command on this server without asking, until the session tab closes"
-          : "Auto: the AI assistant runs commands on this server without asking, except risky ones"}
-        className="shrink-0 inline-flex items-center gap-0.5 px-1 rounded text-[9px] font-black uppercase tracking-wider leading-[14px] text-rose-200 bg-rose-500/20 border border-rose-500/50"
-      >
-        <ShieldAlert size={9} className="shrink-0" />
-        {aiLevel === 'full' ? 'AI full' : 'AI auto'}
-      </span>
-    );
-
     const buttons = (
       <>
-        {aiOffered && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              const anchor = e.currentTarget;
-              setAiMenu(aiMenuOpen ? null : { uuid: s.uuid, name: s.name, anchor });
-            }}
-            title="AI permission level…"
-            aria-label="AI permission level…"
-            aria-haspopup="menu"
-            aria-expanded={aiMenuOpen}
-            className={`${isMobile ? 'h-10 px-2 flex items-center' : 'p-1.5'} rounded-lg text-zinc-500 hover:text-primary hover:bg-white/5 transition-all`}
-          >
-            <Sparkles size={13} />
-          </button>
-        )}
         {onCloneServer && (
           <button
             onClick={(e) => { e.stopPropagation(); onCloneServer(s.id); }}
@@ -628,7 +551,6 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
               <Icon size={12} />
             </div>
             {name}
-            {aiMark}
           </div>
           <span className="text-[11px] text-zinc-300 font-mono truncate">{address(s)}</span>
           <span className="flex">{badge(s)}</span>
@@ -640,7 +562,7 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
               </>
             )}
           </span>
-          <div className={`flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:!opacity-100 transition-opacity ${aiMenuOpen ? '!opacity-100' : ''}`}>
+          <div className={`flex items-center justify-end gap-0.5 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:!opacity-100 transition-opacity`}>
             {buttons}
           </div>
         </div>
@@ -667,12 +589,11 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
         <div className="min-w-0 flex-1">
           {name}
           <div className="flex items-center gap-1.5 mt-1">
-            {aiMark}
             {badge(s)}
             <span className="text-[10.5px] text-zinc-300 font-mono truncate">{address(s)}</span>
           </div>
         </div>
-        <div className={`flex items-center gap-0.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:!opacity-100 sm:absolute sm:right-1.5 sm:top-1/2 sm:-translate-y-1/2 sm:pl-8 sm:bg-gradient-to-l sm:from-shade-121216 sm:via-shade-121216 sm:to-transparent transition-all duration-200 ${aiMenuOpen ? '!opacity-100' : ''}`}>
+        <div className={`flex items-center gap-0.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:!opacity-100 sm:absolute sm:right-1.5 sm:top-1/2 sm:-translate-y-1/2 sm:pl-8 sm:bg-gradient-to-l sm:from-shade-121216 sm:via-shade-121216 sm:to-transparent transition-all duration-200`}>
           {buttons}
         </div>
       </div>
@@ -1062,61 +983,6 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
       {reviewOpen && onAllowHeld && (
         <HeldReview servers={servers || []} onAllow={onAllowHeld} onClose={closeReview} />
       )}
-      {deletionCount > 0 && onResolveDeletions && (
-        <div role="status" className="w-full mb-4 shrink-0 flex items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-[12px] text-amber-100/90">
-          <Trash2 size={14} className="text-amber-400 shrink-0" />
-          <span className="flex-1 min-w-0">
-            {(heldDeletions || []).some((d: any) => d.emptied)
-              ? tn(deletionCount, "An item was deleted or emptied by someone you share this profile with. It stays here until you decide.", "{count} items were deleted or emptied by someone you share this profile with. They stay here until you decide.")
-              : tn(deletionCount, "An item was deleted by someone you share this profile with. It stays here until you decide.", "{count} items were deleted by someone you share this profile with. They stay here until you decide.")}
-          </span>
-          <button
-            onClick={() => setDeletionsOpen(true)}
-            className="shrink-0 px-2.5 h-7 rounded text-[11.5px] font-semibold bg-amber-400/10 border border-amber-400/30 text-amber-200 hover:bg-amber-400/20"
-          >
-            {t("Review")}
-          </button>
-        </div>
-      )}
-      {deletionsOpen && onResolveDeletions && (
-        <HeldDeletions items={heldDeletions || []} onResolve={onResolveDeletions} onClose={closeDeletions} />
-      )}
-      {keyChange && onAcceptKey && (
-        <div role="status" className="w-full mb-4 shrink-0 flex items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-[12px] text-amber-100/90">
-          <KeyRound size={14} className="text-amber-400 shrink-0" />
-          <span className="flex-1 min-w-0">
-            {t("This shared profile's key has changed. Your changes aren't uploaded until you accept the new key.")}
-          </span>
-          <button
-            onClick={reviewKey}
-            className="shrink-0 px-2.5 h-7 rounded text-[11.5px] font-semibold bg-amber-400/10 border border-amber-400/30 text-amber-200 hover:bg-amber-400/20"
-          >
-            {t("Review")}
-          </button>
-        </div>
-      )}
-      {/* The grant changed and this device couldn't open it (note_share_grant):
-          it only pulls until that's sorted out. */}
-      {shareGrant && (
-        <div role="status" className="w-full mb-4 shrink-0 flex items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-400/[0.06] px-3 py-2 text-[12px] text-amber-100/90">
-          <KeyRound size={14} className="text-amber-400 shrink-0" />
-          <span className="flex-1 min-w-0">
-            {shareGrant === "locked"
-              ? t("This shared profile's key may have changed. Unlock sharing to check. Until then you can't see what's new, and your changes aren't uploaded.")
-              : shareGrant === "checking"
-                ? t("Sharing is unlocked. The next sync checks this shared profile's key. Until then you can't see what's new, and your changes aren't uploaded.")
-                : t("This shared profile has a new key your sharing key can't open. Ask its owner to invite you again. Until then your changes aren't uploaded.")}
-          </span>
-          {shareGrant === "locked" && onUnlockSharing && (
-            <button
-              onClick={onUnlockSharing}
-              className="shrink-0 px-2.5 h-7 rounded text-[11.5px] font-semibold bg-amber-400/10 border border-amber-400/30 text-amber-200 hover:bg-amber-400/20"
-            >
-              {t("Unlock sharing")}
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="flex-1 overflow-y-auto custom-scrollbar pr-1 pb-10">
         {servers?.length === 0 && folders?.length === 0 ? (
@@ -1221,19 +1087,6 @@ export const NodeGrid = ({ servers, folders, credentials, serverTabs, activeFold
         document.body
       )}
 
-      {/* A card's AI level menu. Out here, not in the card: a click in it
-          would bubble to the card and open the server. */}
-      {aiMenu && (
-        <LevelMenu
-          key={aiMenu.uuid}
-          serverUuid={aiMenu.uuid}
-          serverName={aiMenu.name}
-          current={aiLevels.get(aiMenu.uuid) ?? 'ask'}
-          anchor={aiMenu.anchor}
-          compact={!!isMobile}
-          onClose={closeAiMenu}
-        />
-      )}
     </div>
   );
 };

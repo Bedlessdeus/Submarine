@@ -50,7 +50,7 @@
   "un.heading": "要解除安裝 Submarine 嗎？",
   "un.body": "這會將 Submarine 從本機移除。",
   "un.data": "同時刪除我的設定檔和設定",
-  "un.dataHint": "刪除加密的設定檔（包括其中的伺服器、密碼和金鑰）、雲端登入狀態，以及本機上的設定。你的雲端帳號不受影響。",
+  "un.dataHint": "刪除加密的設定檔（包括其中的伺服器、密碼和金鑰）、雲端登入狀態，以及本機上的設定。",
   "un.button": "解除安裝",
   "un.progress": "正在移除 Submarine",
   "un.done": "已移除 Submarine",

@@ -1,7 +1,7 @@
 //! File access to an FTP server through the app's own SFTP client, as
 //! shell_sftp does for SSH servers without SFTP: an SFTP server runs inside
 //! the app and carries out each request with FTP commands. The file browser,
-//! transfers, live edit, the mirror and the AI assistant's file tools all work
+//! transfers, live edit and the mirror all work
 //! on top of it unchanged.
 //!
 //! An FTP connection does one thing at a time, and a transfer holds it until
@@ -46,11 +46,7 @@ const NAME_BATCH_BYTES: usize = 64 * 1024;
 
 const BUSY: &str = "The FTP server allows no more connections, and each is busy with a transfer; try again when one ends";
 
-/// READLINK's answer for a name that is there and isn't a link. The AI's
-/// file access (ai/files.rs) takes this answer, and only this one, as "not a
-/// link": any other failure means the adapter couldn't find out (all
-/// connections busy, a connection gone), and a path isn't taken past a name
-/// nobody could check.
+/// READLINK's answer for a name that is there and isn't a link.
 pub(crate) const NOT_A_LINK: &str = "Not a link";
 
 /// What it takes to make another logged-in connection to the server.

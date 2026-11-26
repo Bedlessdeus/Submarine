@@ -44,10 +44,10 @@
     },
     {
       "@type": "Question",
-      "name": "Is profile sync end-to-end encrypted?",
+      "name": "Are profiles encrypted?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Cloud sync is optional. Your master password derives the vault key on your device with Argon2id, and each record is encrypted with AES-256-GCM before upload, so the server stores ciphertext for the content. The server does see metadata such as record IDs and types, timestamps, the profile name and record counts, and it holds a copy of the vault key sealed with your master password, so use a long master password. You can also run your own sync server."
+        "text": "Yes. Your master password derives the vault key on your device with Argon2id, and profiles are sealed with AES-256-GCM before they touch disk. There is no cloud sync: an exported profile, or a copy in a folder, is the same encrypted file, still locked with your master password, so use a long one if the file leaves your device."
       }
     },
     {
@@ -63,7 +63,7 @@
       "name": "Can I use the same servers on desktop and on my Android phone?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes. The encrypted vault is platform-portable. Turn on cloud sync on desktop, sign in on the phone, unlock with the same master password, and every saved server, key, and tunnel appears there."
+        "text": "Yes. The encrypted vault is platform-portable. Export the profile on desktop, import the file on the phone, unlock it with the same master password, and every saved server, key, and tunnel is there. It is a copy, not sync."
       }
     },
     {
@@ -71,23 +71,7 @@
       "name": "Does Submarine collect telemetry or analytics?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No analytics SDK and no crash reporter. Besides your own servers, it makes one anonymous request to the GitHub releases API when the profile page opens, to check for a new version, and it talks to the sync server only if you sign in to cloud sync, and to an AI provider only if you add one and use the assistant."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Does Submarine have an AI assistant?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes, from version 0.5, and it is off until you set it up. It uses your own AI provider (Anthropic, OpenAI, an OpenAI-compatible service, or a local model through Ollama or LM Studio) and works on a server from that session's AI tab, at the permission level you choose."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Can Claude Code or another AI agent use my servers through Submarine?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Yes, on a computer, from version 0.5. Submarine is an MCP server for AI agents on the same computer. The agent asks for access, you choose the server, the operations, the folders and the time, and it never gets a password, a key or the server's address."
+        "text": "No analytics SDK and no crash reporter. Besides your own servers, it makes one anonymous request to the GitHub releases API when the profile page opens, to check for a new version. Nothing else is sent anywhere."
       }
     }
   ]
